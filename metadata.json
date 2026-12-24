@@ -1,0 +1,6 @@
+{
+  "name": "ICE AI Hybrid",
+  "description": "Assistant IA hybride multi-fournisseurs (OpenAI, Gemini, endpoint personnalisé) avec découverte automatique de modèles, secours intelligent, gestion mémoire adaptative et mode diagnostic.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
