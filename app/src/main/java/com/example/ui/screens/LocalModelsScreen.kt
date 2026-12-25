@@ -76,7 +76,7 @@ fun LocalModelsScreen(
         item {
             SectionHeader(
                 title = "Moteur local & Micro-LLM",
-                subtitle = "Évaluation matérielle réaliste Tegra 2 (1 Go RAM) & gestion adaptative"
+                subtitle = "Évaluation matérielle réaliste Tegra 2 (500 Mo RAM) & gestion adaptative"
             )
         }
 
@@ -196,9 +196,9 @@ fun LocalModelsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Profil tablette 1 Go RAM", style = MaterialTheme.typography.bodyMedium)
+                        Text("Profil tablette 500 Mo RAM", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Limite strictement le contexte envoyé (~1024 tokens) et évite les pics OOM",
+                            "Limite strictement le contexte (~512 tokens, 6 tours max) et partage le pool réseau",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -50,11 +50,23 @@ class LocalAiEngine(
         nativeBackend.checkHardwareCompatibility(snapshot)
 
     /**
-     * Realistic engineering evaluation of tiny/micro LLMs for GT-P7500 (Tegra 2 T20,
-     * Dual Cortex-A9 1 GHz WITHOUT NEON, ~1 GB RAM total / ~250-400 MB usable heap/RSS)
+     * Realistic engineering evaluation of tiny/micro LLMs for 500 MB RAM tablets
+     * (GT-P7500 Tegra 2 T20, Dual Cortex-A9 1 GHz WITHOUT NEON, ~100-180 MB usable app RAM)
      * vs modern Android devices. Never claims compatibility without real testing!
      */
     val microLlmCatalog: List<MicroLlmSpec> = listOf(
+        MicroLlmSpec(
+            id = "tiny-15m-q4",
+            name = "Micro-LLM 15M–20M",
+            category = "Ultra-Tiny (< 30M)",
+            paramsMillions = 18,
+            quantization = "INT4 (Q4_0)",
+            diskSizeMb = 14,
+            estimatedRamMb = 42,
+            tegra2Verdict = "Seul profil théorique envisageable (~42 Mo RAM), mais non validé sans compilation NDK dédiée sans NEON (qualité conversationnelle très limitée).",
+            tegra2Compatible = false,
+            modernArmVerdict = "Exécutable via C++/GGML (~40 Mo RAM)"
+        ),
         MicroLlmSpec(
             id = "tiny-stories-33m-q8",
             name = "TinyStories-33M",
@@ -63,7 +75,7 @@ class LocalAiEngine(
             quantization = "INT8 (Q8_0)",
             diskSizeMb = 36,
             estimatedRamMb = 95,
-            tegra2Verdict = "Candidat théorique (<120 Mo RAM), mais non testé sur Tegra 2 sans NEON (vitesse estimée très faible, vocabulaire limité à l'anglais).",
+            tegra2Verdict = "Risqué sur 500 Mo de RAM totale (~95 Mo requis + tampon Android ≈ marge critique/LMK) et sans NEON sur Tegra 2.",
             tegra2Compatible = false,
             modernArmVerdict = "Exécutable via C++/GGML (vitesse élevée)"
         ),
@@ -75,7 +87,7 @@ class LocalAiEngine(
             quantization = "INT4 (Q4_0)",
             diskSizeMb = 88,
             estimatedRamMb = 210,
-            tegra2Verdict = "Non validé : requiert un runtime C++ compilé ARMv7-a (VFPv3-D16, sans NEON) et risque d'OOM si navigateur/services Android actifs.",
+            tegra2Verdict = "Incompatible sur 500 Mo RAM : dépasse la RAM libre après OS Android (OOM / kill processus garanti).",
             tegra2Compatible = false,
             modernArmVerdict = "Faisable sur ≥ 2 Go RAM (64-bit recommandé)"
         ),
@@ -87,7 +99,7 @@ class LocalAiEngine(
             quantization = "INT4 / INT8",
             diskSizeMb = 175,
             estimatedRamMb = 380,
-            tegra2Verdict = "Incompatible en usage stable sur 1 Go RAM totale (marge Android 4.0.4 insuffisante avec KV-cache).",
+            tegra2Verdict = "Incompatible sur 500 Mo RAM totale (380 Mo nécessaires avec KV-cache).",
             tegra2Compatible = false,
             modernArmVerdict = "Bonne qualité sur appareils ≥ 3 Go RAM"
         ),
@@ -99,7 +111,7 @@ class LocalAiEngine(
             quantization = "Kotlin/SQLite",
             diskSizeMb = 1,
             estimatedRamMb = 4,
-            tegra2Verdict = "Compatible et actif : recherche d'historique, statistiques, résumé extractif, lexique FR/EN/AR hors ligne.",
+            tegra2Verdict = "Compatible et actif (~4 Mo RAM) : recherche d'historique, statistiques, résumé extractif, lexique FR/EN/AR hors ligne.",
             tegra2Compatible = true,
             modernArmVerdict = "Actif instantanément (< 10 ms)"
         )

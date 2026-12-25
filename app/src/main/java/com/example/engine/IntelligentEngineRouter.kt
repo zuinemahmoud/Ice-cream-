@@ -140,13 +140,15 @@ class IntelligentEngineRouter(
             val trimmedMessages = memoryManager.trimContext(
                 turns = messages,
                 maxTokens = provider.contextLimitTokens,
-                lowMemoryMode = lowMemoryMode
+                lowMemoryMode = lowMemoryMode,
+                availableRamMb = mem.availableRamMb
             )
 
             val result = cloudEngine.generate(
                 provider = provider,
                 messages = trimmedMessages,
-                systemPrompt = systemPrompt
+                systemPrompt = systemPrompt,
+                maxTokensOverride = if (lowMemoryMode) provider.maxOutputTokens.coerceAtMost(384) else null
             )
 
             when (result) {

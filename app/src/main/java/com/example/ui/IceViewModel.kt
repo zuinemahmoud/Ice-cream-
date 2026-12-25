@@ -90,8 +90,8 @@ data class MainSettingsState(
     val requireFallbackConsent: Boolean = true,
     val localEngineEnabled: Boolean = true,
     val lowMemoryMode: Boolean = true,
-    val maxHistoryMessages: Int = 12,
-    val defaultSystemPrompt: String = "Tu es ICE AI Hybrid, un assistant précis, concis et utile.",
+    val maxHistoryMessages: Int = 6,
+    val defaultSystemPrompt: String = "Tu es ICE AI Hybrid, un assistant concis optimisé pour tablette à mémoire limitée (500 Mo RAM).",
     val themeMode: ThemeMode = ThemeMode.DARK
 )
 
@@ -176,9 +176,9 @@ class IceViewModel(application: Application) : AndroidViewModel(application) {
                 requireFallbackConsent = (map[PrefKeys.REQUIRE_FALLBACK_CONSENT] ?: "true").toBoolean(),
                 localEngineEnabled = (map[PrefKeys.LOCAL_ENGINE_ENABLED] ?: "true").toBoolean(),
                 lowMemoryMode = (map[PrefKeys.LOW_MEMORY_MODE] ?: "true").toBoolean(),
-                maxHistoryMessages = (map[PrefKeys.MAX_HISTORY_MESSAGES] ?: "12").toIntOrNull()?.coerceIn(4, 40) ?: 12,
+                maxHistoryMessages = (map[PrefKeys.MAX_HISTORY_MESSAGES] ?: "6").toIntOrNull()?.coerceIn(4, 24) ?: 6,
                 defaultSystemPrompt = map[PrefKeys.DEFAULT_SYSTEM_PROMPT]
-                    ?: "Tu es ICE AI Hybrid, un assistant précis, concis et utile.",
+                    ?: "Tu es ICE AI Hybrid, un assistant concis optimisé pour tablette à mémoire limitée (500 Mo RAM).",
                 themeMode = runCatching { ThemeMode.valueOf(map[PrefKeys.THEME_MODE] ?: "DARK") }
                     .getOrDefault(ThemeMode.DARK)
             )
@@ -188,7 +188,8 @@ class IceViewModel(application: Application) : AndroidViewModel(application) {
     @OptIn(ExperimentalCoroutinesApi::class)
     val conversations: StateFlow<List<ConversationEntity>> = _historySearch
         .flatMapLatest { query ->
-            if (query.isBlank()) repository.observeConversations(limit = 50, offset = 0)
+            val pageLimit = memoryManager.recommendedConversationPageLimit(settings.value.lowMemoryMode)
+            if (query.isBlank()) repository.observeConversations(limit = pageLimit, offset = 0)
             else repository.searchConversations(query.trim())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -196,8 +197,9 @@ class IceViewModel(application: Application) : AndroidViewModel(application) {
     @OptIn(ExperimentalCoroutinesApi::class)
     val activeMessages: StateFlow<List<MessageEntity>> = _activeConversationId
         .flatMapLatest { convId ->
+            val msgLimit = memoryManager.recommendedMessageWindowLimit(settings.value.lowMemoryMode)
             if (convId == null) flowOf(emptyList())
-            else repository.observeMessages(convId, limit = 120)
+            else repository.observeMessages(convId, limit = msgLimit)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -205,12 +207,12 @@ class IceViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.ensureSeededDefaults()
         }
-        // Lightweight memory & network ticker (stops when ViewModel cleared)
+        // Lightweight memory & network ticker (8s interval for low-RAM/Cortex-A9 battery & CPU efficiency)
         viewModelScope.launch {
             while (true) {
                 _memorySnapshot.value = memoryManager.snapshot()
                 _isOnline.value = router.isNetworkAvailable()
-                delay(4000)
+                delay(8000)
             }
         }
     }
@@ -383,6 +385,10 @@ class IceViewModel(application: Application) : AndroidViewModel(application) {
         _chatNotice.value = null
         try {
             val s = settings.value
+            val currentSnap = memoryManager.snapshot()
+            if (memoryManager.shouldPreClean(currentSnap)) {
+                memoryManager.requestLightCleanup()
+            }
             val currentProviders = repository.getProviders()
             val recentTurns = repository.getRecentMessages(conversationId, s.maxHistoryMessages)
                 .filter { it.role == "user" || (it.role == "assistant" && !it.isError) }

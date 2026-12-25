@@ -31,9 +31,9 @@ class IceRepository(private val db: IceDatabase) {
                     modelId = "gpt-4o-mini",
                     apiFormat = "chat/completions",
                     customHeadersJson = "{}",
-                    timeoutSeconds = 30,
-                    maxOutputTokens = 512,
-                    contextLimitTokens = 2048,
+                    timeoutSeconds = 25,
+                    maxOutputTokens = 320,
+                    contextLimitTokens = 1024,
                     enabled = false,
                     priority = 1,
                     lastStatus = "Clé API requise"
@@ -48,9 +48,9 @@ class IceRepository(private val db: IceDatabase) {
                     modelId = "gemini-2.0-flash",
                     apiFormat = "generateContent",
                     customHeadersJson = "{}",
-                    timeoutSeconds = 30,
-                    maxOutputTokens = 512,
-                    contextLimitTokens = 2048,
+                    timeoutSeconds = 25,
+                    maxOutputTokens = 320,
+                    contextLimitTokens = 1024,
                     enabled = false,
                     priority = 2,
                     lastStatus = "Clé API requise"
@@ -65,9 +65,9 @@ class IceRepository(private val db: IceDatabase) {
                     modelId = "",
                     apiFormat = "chat/completions",
                     customHeadersJson = "{}",
-                    timeoutSeconds = 35,
-                    maxOutputTokens = 384,
-                    contextLimitTokens = 1536,
+                    timeoutSeconds = 30,
+                    maxOutputTokens = 256,
+                    contextLimitTokens = 768,
                     enabled = false,
                     priority = 3,
                     lastStatus = "URL à configurer"
@@ -79,11 +79,11 @@ class IceRepository(private val db: IceDatabase) {
             setPref(PrefKeys.REQUIRE_FALLBACK_CONSENT, "true")
             setPref(PrefKeys.LOCAL_ENGINE_ENABLED, "true")
             setPref(PrefKeys.LOW_MEMORY_MODE, "true")
-            setPref(PrefKeys.MAX_HISTORY_MESSAGES, "12")
+            setPref(PrefKeys.MAX_HISTORY_MESSAGES, "6")
             setPref(PrefKeys.THEME_MODE, "DARK")
             setPref(
                 PrefKeys.DEFAULT_SYSTEM_PROMPT,
-                "Tu es ICE AI Hybrid, un assistant précis, concis et utile optimisé pour les tablettes avec ressources limitées. Réponds clairement dans la langue de l'utilisateur."
+                "Tu es ICE AI Hybrid, un assistant concis optimisé pour tablette à mémoire limitée (500 Mo RAM). Réponds clairement et brièvement dans la langue de l'utilisateur."
             )
         }
     }

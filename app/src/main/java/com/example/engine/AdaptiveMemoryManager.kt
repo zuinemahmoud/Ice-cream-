@@ -19,18 +19,21 @@ data class MemorySnapshot(
     val heapRatio: Float
         get() = if (heapMaxMb > 0) (heapUsedMb.toFloat() / heapMaxMb).coerceIn(0f, 1f) else 0f
 
+    val is500MbProfile: Boolean
+        get() = totalRamMb in 1..650
+
     val headroomLabel: String
         get() = when {
-            lowMemoryFlag || availableRamMb < 180 -> "Critique"
-            availableRamMb < 350 -> "Limitée"
-            availableRamMb < 800 -> "Modérée"
+            lowMemoryFlag || availableRamMb < 85 -> "Critique"
+            availableRamMb < 160 -> "Très limitée"
+            availableRamMb < 300 -> "Limitée (500 Mo)"
             else -> "Confortable"
         }
 }
 
 class AdaptiveMemoryManager(private val context: Context) {
 
-    // Prevents concurrent generations to avoid RAM spikes on 1 GB tablets.
+    // Prevents concurrent generations to avoid RAM spikes on 500 MB tablets.
     val generationMutex = Mutex()
 
     fun snapshot(): MemorySnapshot {
@@ -50,28 +53,54 @@ class AdaptiveMemoryManager(private val context: Context) {
             lowMemoryFlag = info.lowMemory,
             heapMaxMb = heapMaxMb,
             heapUsedMb = heapUsedMb,
-            isLowRamDeviceProfile = totalRamMb in 1..1400
+            isLowRamDeviceProfile = totalRamMb in 1..650
         )
     }
 
+    fun shouldPreClean(snapshot: MemorySnapshot): Boolean =
+        snapshot.lowMemoryFlag || (snapshot.availableRamMb in 1..110)
+
+    fun recommendedConversationPageLimit(lowMemoryMode: Boolean): Int =
+        if (lowMemoryMode) 20 else 50
+
+    fun recommendedMessageWindowLimit(lowMemoryMode: Boolean): Int =
+        if (lowMemoryMode) 40 else 120
+
     /**
      * Truncates conversation turns to respect context token budget (~4 chars/token)
-     * and tight RAM ceiling on 1 GB tablets.
+     * and ultra-tight RAM ceiling on 500 MB tablets.
      */
     fun trimContext(
         turns: List<ChatTurn>,
         maxTokens: Int,
-        lowMemoryMode: Boolean
+        lowMemoryMode: Boolean,
+        availableRamMb: Long = 256L
     ): List<ChatTurn> {
-        val effectiveTokens = if (lowMemoryMode) maxTokens.coerceAtMost(1024) else maxTokens.coerceAtLeast(256)
+        val effectiveTokens = when {
+            lowMemoryMode && availableRamMb in 1..119 -> maxTokens.coerceAtMost(320)
+            lowMemoryMode -> maxTokens.coerceAtMost(512)
+            else -> maxTokens.coerceAtLeast(256)
+        }
+        val maxTurns = when {
+            lowMemoryMode && availableRamMb in 1..119 -> 4
+            lowMemoryMode -> 6
+            else -> 18
+        }
         val charBudget = effectiveTokens * 4
         val result = ArrayDeque<ChatTurn>()
         var usedChars = 0
+
         for (i in turns.indices.reversed()) {
+            if (result.size >= maxTurns) break
             val turn = turns[i]
-            val cost = turn.content.length + 16
+            val cappedContent = if (turn.content.length > charBudget - 32 && charBudget > 64) {
+                turn.content.take(charBudget - 33) + "…"
+            } else {
+                turn.content
+            }
+            val cost = cappedContent.length + 16
             if (result.isNotEmpty() && usedChars + cost > charBudget) break
-            result.addFirst(turn)
+            result.addFirst(ChatTurn(turn.role, cappedContent))
             usedChars += cost
         }
         return result.toList()

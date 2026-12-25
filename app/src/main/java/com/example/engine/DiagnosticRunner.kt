@@ -68,7 +68,7 @@ class DiagnosticRunner(
                 title = "RAM disponible / totale",
                 value = "${mem.availableRamMb} Mo / ${mem.totalRamMb} Mo (${mem.headroomLabel})",
                 detail = "Heap JVM : ${mem.heapUsedMb} Mo / ${mem.heapMaxMb} Mo · Drapeau lowMemory : ${mem.lowMemoryFlag}",
-                ok = !mem.lowMemoryFlag && mem.availableRamMb > 180
+                ok = !mem.lowMemoryFlag && mem.availableRamMb > 85
             )
 
             // 2. Connectivity & Wi-Fi
@@ -248,9 +248,9 @@ class DiagnosticRunner(
                 }
                 appendLine()
             }
-            appendLine("Note d'architecture GT-P7500 (Android 4.0.4 / API 15) :")
+            appendLine("Note d'architecture GT-P7500 (Android 4.0.4 / API 15 · 500 Mo RAM) :")
             appendLine("  - TLS 1.2/1.3 absent nativement d'OpenSSL 1.0.0 → passerelle HTTPS personnelle recommandée.")
-            appendLine("  - Tegra 2 T20 Cortex-A9 sans NEON + 1 Go RAM → exécution LLM locale moderne non viable sans test matériel dédié.")
+            appendLine("  - Tegra 2 T20 Cortex-A9 sans NEON + 500 Mo RAM → exécution LLM locale moderne non viable sans test matériel dédié.")
             appendLine("  - Aucun test sur matériel physique GT-P7500 n'a été effectué par cet environnement.")
         }
     }

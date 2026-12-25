@@ -76,13 +76,20 @@ class CloudAiEngine {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    // Shared OkHttpClient reuses connection pool, thread pool, and SSL context to save RAM on 500 MB devices.
+    private val baseClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(2, 20, TimeUnit.SECONDS))
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     private fun buildClient(timeoutSeconds: Int): OkHttpClient {
         val safeTimeout = timeoutSeconds.coerceIn(5, 120).toLong()
-        return OkHttpClient.Builder()
+        return baseClient.newBuilder()
             .connectTimeout(safeTimeout.coerceAtMost(20), TimeUnit.SECONDS)
             .readTimeout(safeTimeout, TimeUnit.SECONDS)
             .writeTimeout(safeTimeout.coerceAtMost(30), TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false) // Explicit error control for multi-provider router
             .build()
     }
 
@@ -569,7 +576,16 @@ class CloudAiEngine {
                 override fun onResponse(call: Call, response: Response) {
                     response.use { res ->
                         val text = try {
-                            res.body?.string().orEmpty()
+                            val body = res.body
+                            if (body == null) ""
+                            else {
+                                val source = body.source()
+                                val maxBytes = 512L * 1024L
+                                source.request(maxBytes)
+                                val buffer = source.buffer
+                                val toRead = minOf(buffer.size, maxBytes)
+                                buffer.clone().readString(toRead, Charsets.UTF_8)
+                            }
                         } catch (e: IOException) {
                             if (cont.isActive) cont.resumeWith(Result.failure(e))
                             return

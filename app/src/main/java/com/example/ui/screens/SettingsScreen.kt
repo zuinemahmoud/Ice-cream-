@@ -106,8 +106,8 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 SettingSwitchRow(
-                    title = "Mode mémoire faible (profil 1 Go RAM)",
-                    subtitle = "Plafonne automatiquement la fenêtre de contexte pour prévenir les OOM.",
+                    title = "Mode mémoire faible (profil 500 Mo RAM)",
+                    subtitle = "Plafonne le contexte (~512 tokens) et la sortie (384 tokens) pour prévenir les OOM.",
                     checked = settings.lowMemoryMode,
                     onCheckedChange = onLowMemoryToggle
                 )
@@ -119,8 +119,8 @@ fun SettingsScreen(
                 Slider(
                     value = settings.maxHistoryMessages.toFloat(),
                     onValueChange = { onMaxHistoryChange(it.toInt()) },
-                    valueRange = 4f..32f,
-                    steps = 6
+                    valueRange = 4f..24f,
+                    steps = 4
                 )
             }
         }
