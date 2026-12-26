@@ -87,14 +87,11 @@ class MainActivity : Activity() {
         setContentView(rootShell)
         bindStateObservers()
         if (Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                OnBackInvokedCallback {
-                    if (!handleBackAction()) {
-                        finish()
-                    }
+            Api33BackCompat.register(this) {
+                if (!handleBackAction()) {
+                    finish()
                 }
-            )
+            }
         }
         renderChrome()
         renderContent()
@@ -110,16 +107,7 @@ class MainActivity : Activity() {
         }
 
         if (Build.VERSION.SDK_INT >= 20) {
-            rootShell.setOnApplyWindowInsetsListener { v, insets ->
-                @Suppress("DEPRECATION")
-                v.setPadding(
-                    insets.systemWindowInsetLeft,
-                    insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight,
-                    insets.systemWindowInsetBottom
-                )
-                insets
-            }
+            Api20InsetsCompat.apply(rootShell)
         }
 
         topBarHost = LinearLayout(this).apply {
@@ -300,8 +288,7 @@ class MainActivity : Activity() {
 
         rootShell.setBackgroundColor(palette.background)
         if (Build.VERSION.SDK_INT >= 21) {
-            window.statusBarColor = palette.surface
-            window.navigationBarColor = palette.surface
+            Api21BarColorCompat.apply(this, palette.surface)
         }
 
         // Top Bar
@@ -613,6 +600,7 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("GestureBackNavigation")
+    @Deprecated("Deprecated in Android 13+; handled by Api33BackCompat on API 33+")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (!handleBackAction()) {
@@ -632,5 +620,43 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_PICK_MEDIA = 1001
         private const val REQ_RECORD_AUDIO = 1002
+    }
+}
+
+private object Api33BackCompat {
+    fun register(activity: Activity, onBack: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                OnBackInvokedCallback { onBack() }
+            )
+        }
+    }
+}
+
+private object Api20InsetsCompat {
+    fun apply(view: View) {
+        if (Build.VERSION.SDK_INT >= 20) {
+            view.setOnApplyWindowInsetsListener { v, insets ->
+                @Suppress("DEPRECATION")
+                v.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom
+                )
+                insets
+            }
+        }
+    }
+}
+
+private object Api21BarColorCompat {
+    @Suppress("DEPRECATION")
+    fun apply(activity: Activity, color: Int) {
+        if (Build.VERSION.SDK_INT >= 21) {
+            activity.window.statusBarColor = color
+            activity.window.navigationBarColor = color
+        }
     }
 }

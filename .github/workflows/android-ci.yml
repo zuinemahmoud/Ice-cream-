@@ -7,6 +7,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: android-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -32,25 +35,53 @@ jobs:
       - name: Ensure Android SDK 37 & licenses are ready
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           mkdir -p "$SDK_ROOT/licenses"
           printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" >> "$SDK_ROOT/licenses/android-sdk-license"
           printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "$SDK_ROOT/licenses/android-sdk-preview-license"
-          set +o pipefail
-          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-          set -o pipefail
-          if [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ]; then
-            sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
-              sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found in PATH or $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            exit 1
+          fi
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" || true
+
+          if [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ]; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || \
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || \
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=1 "platforms;android-37.0" || \
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=1 "platforms;android-37"
+          fi
+
+          if [ ! -d "$SDK_ROOT/build-tools/37.0.0" ] && [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;37.0.0" || \
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0"
+          fi
+
           if [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ]; then
             echo "::error::Android SDK 37 android.jar not found under $SDK_ROOT/platforms"
             ls -la "$SDK_ROOT/platforms" || true
             exit 1
           fi
           echo "SDK 37 verified under $SDK_ROOT"
+          ls -la "$SDK_ROOT/build-tools" || true
 
-      - name: Restore debug.keystore from base64 (gitignored binary)
+      - name: Restore debug.keystore & verify Gradle wrapper
         run: |
+          if [ ! -s gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "::error::gradle/wrapper/gradle-wrapper.jar is missing"
+            exit 1
+          fi
           if [ -s debug.keystore.base64 ] && tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore && keytool -list -keystore debug.keystore -storepass android > /dev/null 2>&1; then
             echo "Restored and verified debug.keystore from debug.keystore.base64"
           else
@@ -92,10 +123,16 @@ jobs:
             echo "Release signing secrets not configured; skipping release APK."
           fi
 
-      - name: Compute APK SHA-256
+      - name: Verify APK Integrity, Signature & SHA-256
         run: |
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          sha256sum app/build/outputs/apk/debug/app-debug.apk | tee app-debug.apk.sha256
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -tq "$APK"
+          APKSIGNER="$(find "${ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose "$APK"
+          fi
+          sha256sum "$APK" | tee app-debug.apk.sha256
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

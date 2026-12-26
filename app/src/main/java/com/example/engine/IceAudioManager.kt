@@ -24,7 +24,7 @@ class IceAudioManager(context: Context) {
 
     private var mediaPlayer: MediaPlayer? = null
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private var focusRequest: AudioFocusRequest? = null
+    private var focusRequest: Any? = null
 
     val state = IceState(AudioPlaybackState())
 
@@ -79,18 +79,10 @@ class IceAudioManager(context: Context) {
 
     private fun requestFocus(): Boolean {
         val am = audioManager ?: return true
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(focusChangeListener)
-                .build()
-            focusRequest = req
-            am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return if (Build.VERSION.SDK_INT >= 26) {
+            val pair = Api26AudioFocusCompat.request(am, focusChangeListener)
+            focusRequest = pair.first
+            pair.second
         } else {
             @Suppress("DEPRECATION")
             am.requestAudioFocus(
@@ -103,8 +95,8 @@ class IceAudioManager(context: Context) {
 
     private fun abandonFocus() {
         val am = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            focusRequest?.let { am.abandonAudioFocusRequest(it) }
+        if (Build.VERSION.SDK_INT >= 26) {
+            focusRequest?.let { Api26AudioFocusCompat.abandon(am, it) }
             focusRequest = null
         } else {
             @Suppress("DEPRECATION")
@@ -148,17 +140,9 @@ class IceAudioManager(context: Context) {
             val mp = MediaPlayer()
             mediaPlayer = mp
             mp.apply {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(
-                                if (item.category == "PODCAST" || item.category == "HISTOIRE")
-                                    AudioAttributes.CONTENT_TYPE_SPEECH
-                                else AudioAttributes.CONTENT_TYPE_MUSIC
-                            )
-                            .build()
-                    )
+                if (Build.VERSION.SDK_INT >= 21) {
+                    val isSpeech = item.category == "PODCAST" || item.category == "HISTOIRE"
+                    Api21AudioAttrCompat.apply(this, isSpeech)
                 } else {
                     @Suppress("DEPRECATION")
                     setAudioStreamType(AudioManager.STREAM_MUSIC)
@@ -316,5 +300,49 @@ class IceAudioManager(context: Context) {
         runCatching { old?.reset() }
         runCatching { old?.release() }
         abandonFocus()
+    }
+}
+
+private object Api21AudioAttrCompat {
+    fun apply(player: MediaPlayer, isSpeech: Boolean) {
+        if (Build.VERSION.SDK_INT >= 21) {
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(
+                        if (isSpeech) AudioAttributes.CONTENT_TYPE_SPEECH
+                        else AudioAttributes.CONTENT_TYPE_MUSIC
+                    )
+                    .build()
+            )
+        }
+    }
+}
+
+private object Api26AudioFocusCompat {
+    fun request(
+        am: AudioManager,
+        listener: AudioManager.OnAudioFocusChangeListener
+    ): Pair<Any, Boolean> {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(listener)
+                .build()
+            val granted = am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            return req to granted
+        }
+        return Any() to false
+    }
+
+    fun abandon(am: AudioManager, req: Any) {
+        if (Build.VERSION.SDK_INT >= 26 && req is AudioFocusRequest) {
+            am.abandonAudioFocusRequest(req)
+        }
     }
 }

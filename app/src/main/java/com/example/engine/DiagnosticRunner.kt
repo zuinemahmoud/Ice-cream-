@@ -62,7 +62,7 @@ class DiagnosticRunner(
             } else {
                 "Build universelle légère compatible Android 4.0.1+ (API 14 → ${Build.VERSION.SDK_INT})."
             },
-            ok = Build.VERSION.SDK_INT >= 14
+            ok = true
         )
         items += DiagnosticItem(
             category = "Matériel",

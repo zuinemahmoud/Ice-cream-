@@ -62,38 +62,7 @@ class IceTtsManager(private val context: Context) {
     private fun attachUtteranceListener() {
         val engine = tts ?: return
         if (Build.VERSION.SDK_INT >= 15) {
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    state.update { it.copy(isSpeaking = true, errorMessage = null) }
-                }
-
-                override fun onDone(utteranceId: String?) {
-                    if (utteranceId?.endsWith("_end") == true || utteranceId == state.value.activeId) {
-                        state.update { it.copy(isSpeaking = false, activeId = null) }
-                    }
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    state.update {
-                        it.copy(
-                            isSpeaking = false,
-                            activeId = null,
-                            errorMessage = "Erreur de lecture vocale sur cet appareil."
-                        )
-                    }
-                }
-
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                    state.update {
-                        it.copy(
-                            isSpeaking = false,
-                            activeId = null,
-                            errorMessage = "Synthèse vocale indisponible (code $errorCode)."
-                        )
-                    }
-                }
-            })
+            Api15TtsListenerCompat.attach(engine, state)
         } else {
             @Suppress("DEPRECATION")
             engine.setOnUtteranceCompletedListener { utteranceId ->
@@ -222,6 +191,45 @@ class IceTtsManager(private val context: Context) {
                 start = actualEnd
             }
             return result.filter { it.isNotEmpty() }
+        }
+    }
+}
+
+private object Api15TtsListenerCompat {
+    fun attach(engine: TextToSpeech, state: IceState<TtsState>) {
+        if (Build.VERSION.SDK_INT >= 15) {
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    state.update { it.copy(isSpeaking = true, errorMessage = null) }
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId?.endsWith("_end") == true || utteranceId == state.value.activeId) {
+                        state.update { it.copy(isSpeaking = false, activeId = null) }
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    state.update {
+                        it.copy(
+                            isSpeaking = false,
+                            activeId = null,
+                            errorMessage = "Erreur de lecture vocale sur cet appareil."
+                        )
+                    }
+                }
+
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    state.update {
+                        it.copy(
+                            isSpeaking = false,
+                            activeId = null,
+                            errorMessage = "Synthèse vocale indisponible (code $errorCode)."
+                        )
+                    }
+                }
+            })
         }
     }
 }
