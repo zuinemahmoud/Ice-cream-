@@ -18,13 +18,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Wifi
@@ -62,18 +65,25 @@ import com.example.ui.components.EngineBadge
 import com.example.ui.components.IceCard
 import com.example.ui.components.RamStatusPill
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.ThemeSwatchRow
 import com.example.ui.theme.LocalIceSemanticColors
+import com.example.ui.theme.ThemeMode
 
 @Composable
 fun HomeScreen(
     providers: List<ProviderEntity>,
     conversationCount: Int,
+    downloadedBooksCount: Int = 0,
+    downloadedAudioCount: Int = 0,
     memorySnapshot: MemorySnapshot,
     isOnline: Boolean,
     lastUsedEngine: EngineSource,
     settings: MainSettingsState,
     onNavigate: (AppDestination) -> Unit,
     onNewChat: () -> Unit,
+    onCycleTheme: () -> Unit = {},
+    onSelectTheme: (ThemeMode) -> Unit = {},
+    onOpenQuickActions: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalIceSemanticColors.current
@@ -140,7 +150,7 @@ fun HomeScreen(
                                 color = Color(0xFFF0F9FF)
                             )
                             Text(
-                                text = "Assistant multi-fournisseurs · Routage intelligent · Mode hors ligne",
+                                text = "Bibliothèque islamique · Coran, Hadith, Chamilia, Radios & IA",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color(0xFFBAE6FD),
                                 maxLines = 2,
@@ -149,35 +159,80 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.height(12.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
-                                    onClick = onNewChat,
-                                    modifier = Modifier.testTag("home_new_chat_button"),
+                                    onClick = { onNavigate(AppDestination.LIBRARY) },
+                                    modifier = Modifier.testTag("home_library_button"),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = semantic.cloud,
                                         contentColor = Color(0xFF031B2A)
                                     )
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.AddComment,
+                                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Nouveau Chat", maxLines = 1, softWrap = false)
+                                    Text("Bibliothèque", maxLines = 1, softWrap = false)
                                 }
                                 OutlinedButton(
-                                    onClick = { onNavigate(AppDestination.PROVIDERS) },
-                                    modifier = Modifier.testTag("home_providers_button")
+                                    onClick = onNewChat,
+                                    modifier = Modifier.testTag("home_new_chat_button")
                                 ) {
-                                    Text(
-                                        text = if (activeProvidersCount > 0) "$activeProvidersCount Cloud actif" else "Configurer IA",
-                                        color = Color(0xFFE0F2FE),
-                                        maxLines = 1,
-                                        softWrap = false
+                                    Icon(
+                                        imageVector = Icons.Filled.AddComment,
+                                        contentDescription = null,
+                                        tint = Color(0xFFE0F2FE),
+                                        modifier = Modifier.size(16.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Chat IA", color = Color(0xFFE0F2FE), maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = onCycleTheme,
+                                    modifier = Modifier.testTag("home_theme_cycle_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Brightness6,
+                                        contentDescription = "Changer de thème",
+                                        tint = Color(0xFFE0F2FE),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(settings.themeMode.shortLabel, color = Color(0xFFE0F2FE), maxLines = 1, softWrap = false)
                                 }
                             }
                         }
                     }
+                }
+            }
+
+            // Quick Theme Swatches & Intelligent Popup Bar
+            item {
+                IceCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Thèmes instantanés (${ThemeMode.entries.size})", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Actuel : ${settings.themeMode.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenQuickActions,
+                            modifier = Modifier.testTag("home_quick_actions_button")
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Actions rapides", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    ThemeSwatchRow(selected = settings.themeMode, onSelect = onSelectTheme)
                 }
             }
 
@@ -267,8 +322,24 @@ fun HomeScreen(
             item {
                 val actions = listOf(
                     QuickActionItem(
+                        title = "Coran & Hadith",
+                        subtitle = "Chamilia · $downloadedBooksCount livres",
+                        icon = Icons.AutoMirrored.Filled.MenuBook,
+                        accent = semantic.local,
+                        destination = AppDestination.LIBRARY,
+                        testTag = "tile_library"
+                    ),
+                    QuickActionItem(
+                        title = "Radios & Audio",
+                        subtitle = "Podcasts · $downloadedAudioCount hors ligne",
+                        icon = Icons.Filled.Radio,
+                        accent = semantic.cloud,
+                        destination = AppDestination.AUDIO,
+                        testTag = "tile_audio"
+                    ),
+                    QuickActionItem(
                         title = "Nouveau Chat",
-                        subtitle = "Conversation hybride",
+                        subtitle = "Assistant IA hybride",
                         icon = Icons.AutoMirrored.Filled.Chat,
                         accent = semantic.cloud,
                         destination = AppDestination.CHAT,
@@ -281,6 +352,14 @@ fun HomeScreen(
                         accent = MaterialTheme.colorScheme.primary,
                         destination = AppDestination.HISTORY,
                         testTag = "tile_history"
+                    ),
+                    QuickActionItem(
+                        title = "Modules IA",
+                        subtitle = "Traduction & rédaction",
+                        icon = Icons.Filled.AutoAwesome,
+                        accent = semantic.cloud,
+                        destination = AppDestination.MODULES,
+                        testTag = "tile_modules"
                     ),
                     QuickActionItem(
                         title = "AI Providers",
@@ -299,20 +378,12 @@ fun HomeScreen(
                         testTag = "tile_discovery"
                     ),
                     QuickActionItem(
-                        title = "Local Models",
-                        subtitle = "Micro-LLM & RAM",
+                        title = "Local & RAM",
+                        subtitle = "${memorySnapshot.availableRamMb} Mo libres",
                         icon = Icons.Filled.Memory,
                         accent = semantic.local,
                         destination = AppDestination.LOCAL,
                         testTag = "tile_local"
-                    ),
-                    QuickActionItem(
-                        title = "Modules IA",
-                        subtitle = "Traduction & rédaction",
-                        icon = Icons.Filled.AutoAwesome,
-                        accent = semantic.cloud,
-                        destination = AppDestination.MODULES,
-                        testTag = "tile_modules"
                     ),
                     QuickActionItem(
                         title = "Diagnostic",
@@ -324,7 +395,7 @@ fun HomeScreen(
                     ),
                     QuickActionItem(
                         title = "Réglages",
-                        subtitle = "Sécurité & mémoire",
+                        subtitle = "Thèmes & mémoire",
                         icon = Icons.Filled.Settings,
                         accent = MaterialTheme.colorScheme.onSurfaceVariant,
                         destination = AppDestination.SETTINGS,

@@ -7,9 +7,14 @@ object PrefKeys {
     const val REQUIRE_FALLBACK_CONSENT = "require_fallback_consent" // true / false
     const val LOCAL_ENGINE_ENABLED = "local_engine_enabled" // true / false
     const val LOW_MEMORY_MODE = "low_memory_mode" // true / false
-    const val MAX_HISTORY_MESSAGES = "max_history_messages" // e.g. 12
+    const val MAX_HISTORY_MESSAGES = "max_history_messages" // e.g. 6
     const val DEFAULT_SYSTEM_PROMPT = "default_system_prompt"
-    const val THEME_MODE = "theme_mode" // DARK, LIGHT, SYSTEM
+    const val THEME_MODE = "theme_mode" // DARK, BLACK, EMERALD, LIGHT, SEPIA, SAND, SYSTEM
+    const val READER_FONT_SIZE = "reader_font_size" // 14..26 sp
+    const val SHOW_TRANSLATION = "show_translation" // true / false
+    const val FAVORITES_CSV = "favorites_csv" // comma-separated ids
+    const val LAST_READ_SURAH = "last_read_surah" // surah number
+    const val BOOK_PAGE_PREFIX = "book_page_" // + bookId -> pageIndex
 }
 
 class IceRepository(private val db: IceDatabase) {

@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -40,6 +42,8 @@ import kotlinx.coroutines.launch
 
 enum class AppDestination(val label: String) {
     HOME("Accueil"),
+    LIBRARY("Bibliothèque"),
+    AUDIO("Audio"),
     CHAT("Chat"),
     HISTORY("Historique"),
     PROVIDERS("Fournisseurs"),
@@ -92,7 +96,11 @@ data class MainSettingsState(
     val lowMemoryMode: Boolean = true,
     val maxHistoryMessages: Int = 6,
     val defaultSystemPrompt: String = "Tu es ICE AI Hybrid, un assistant concis optimisé pour tablette à mémoire limitée (500 Mo RAM).",
-    val themeMode: ThemeMode = ThemeMode.DARK
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val readerFontSizeSp: Int = 18,
+    val showTranslation: Boolean = true,
+    val favorites: Set<String> = emptySet(),
+    val lastReadSurahNumber: Int? = null
 )
 
 class IceViewModel(application: Application) : AndroidViewModel(application) {
@@ -170,6 +178,12 @@ class IceViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<MainSettingsState> = repository.preferences
         .map { list ->
             val map = list.associate { it.key to it.value }
+            val favs = map[PrefKeys.FAVORITES_CSV]
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                .orEmpty()
             MainSettingsState(
                 routingMode = runCatching { RoutingMode.valueOf(map[PrefKeys.ROUTING_MODE] ?: "AUTO") }
                     .getOrDefault(RoutingMode.AUTO),
@@ -180,24 +194,34 @@ class IceViewModel(application: Application) : AndroidViewModel(application) {
                 defaultSystemPrompt = map[PrefKeys.DEFAULT_SYSTEM_PROMPT]
                     ?: "Tu es ICE AI Hybrid, un assistant concis optimisé pour tablette à mémoire limitée (500 Mo RAM).",
                 themeMode = runCatching { ThemeMode.valueOf(map[PrefKeys.THEME_MODE] ?: "DARK") }
-                    .getOrDefault(ThemeMode.DARK)
+                    .getOrDefault(ThemeMode.DARK),
+                readerFontSizeSp = (map[PrefKeys.READER_FONT_SIZE] ?: "18").toIntOrNull()?.coerceIn(14, 26) ?: 18,
+                showTranslation = (map[PrefKeys.SHOW_TRANSLATION] ?: "true").toBoolean(),
+                favorites = favs,
+                lastReadSurahNumber = map[PrefKeys.LAST_READ_SURAH]?.toIntOrNull()
             )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MainSettingsState())
 
+    private val lowMemoryFlagFlow = settings.map { it.lowMemoryMode }.distinctUntilChanged()
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    val conversations: StateFlow<List<ConversationEntity>> = _historySearch
-        .flatMapLatest { query ->
-            val pageLimit = memoryManager.recommendedConversationPageLimit(settings.value.lowMemoryMode)
+    val conversations: StateFlow<List<ConversationEntity>> = combine(_historySearch, lowMemoryFlagFlow) { query, lowMem ->
+        query to lowMem
+    }
+        .flatMapLatest { (query, lowMem) ->
+            val pageLimit = memoryManager.recommendedConversationPageLimit(lowMem)
             if (query.isBlank()) repository.observeConversations(limit = pageLimit, offset = 0)
             else repository.searchConversations(query.trim())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val activeMessages: StateFlow<List<MessageEntity>> = _activeConversationId
-        .flatMapLatest { convId ->
-            val msgLimit = memoryManager.recommendedMessageWindowLimit(settings.value.lowMemoryMode)
+    val activeMessages: StateFlow<List<MessageEntity>> = combine(_activeConversationId, lowMemoryFlagFlow) { convId, lowMem ->
+        convId to lowMem
+    }
+        .flatMapLatest { (convId, lowMem) ->
+            val msgLimit = memoryManager.recommendedMessageWindowLimit(lowMem)
             if (convId == null) flowOf(emptyList())
             else repository.observeMessages(convId, limit = msgLimit)
         }
@@ -303,6 +327,40 @@ class IceViewModel(application: Application) : AndroidViewModel(application) {
             val sysPrompt = customSystemPrompt?.takeIf { it.isNotBlank() }
                 ?: settings.value.defaultSystemPrompt
 
+            executeRoutedGeneration(
+                conversationId = convId,
+                userText = text,
+                systemPrompt = sysPrompt,
+                startFromIndex = 0,
+                consentGranted = false
+            )
+        }
+    }
+
+    fun askAiPrompt(rawPrompt: String) {
+        val text = rawPrompt.trim()
+        if (text.isEmpty()) return
+        if (_isGenerating.value) {
+            showToast("Une génération est déjà en cours (traitement séquentiel).")
+            return
+        }
+        val sysPrompt = settings.value.defaultSystemPrompt
+        generationJob = viewModelScope.launch {
+            val convId = repository.createConversation(
+                title = text.take(48),
+                moduleType = "LIBRARY_AI",
+                systemPrompt = sysPrompt
+            )
+            _activeConversationId.value = convId
+            _chatNotice.value = null
+            _currentDestination.value = AppDestination.CHAT
+
+            repository.appendMessage(
+                conversationId = convId,
+                role = "user",
+                content = text,
+                engineSource = EngineSource.SYSTEM
+            )
             executeRoutedGeneration(
                 conversationId = convId,
                 userText = text,
@@ -770,6 +828,41 @@ class IceViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateThemeMode(mode: ThemeMode) {
         viewModelScope.launch { repository.setPref(PrefKeys.THEME_MODE, mode.name) }
+    }
+
+    fun updateReaderFontSize(sizeSp: Int) {
+        viewModelScope.launch {
+            repository.setPref(PrefKeys.READER_FONT_SIZE, sizeSp.coerceIn(14, 26).toString())
+        }
+    }
+
+    fun updateShowTranslation(show: Boolean) {
+        viewModelScope.launch {
+            repository.setPref(PrefKeys.SHOW_TRANSLATION, show.toString())
+        }
+    }
+
+    fun toggleFavorite(key: String) {
+        val clean = key.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val current = settings.value.favorites.toMutableSet()
+            val added = if (clean in current) {
+                current.remove(clean)
+                false
+            } else {
+                current.add(clean)
+                true
+            }
+            repository.setPref(PrefKeys.FAVORITES_CSV, current.joinToString(","))
+            showToast(if (added) "Ajouté aux favoris" else "Retiré des favoris")
+        }
+    }
+
+    fun setLastReadSurah(surahNumber: Int) {
+        viewModelScope.launch {
+            repository.setPref(PrefKeys.LAST_READ_SURAH, surahNumber.toString())
+        }
     }
 
     fun triggerMemoryCleanup() {

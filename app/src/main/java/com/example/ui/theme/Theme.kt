@@ -41,6 +41,36 @@ private val DarkColorScheme = darkColorScheme(
     onErrorContainer = IceDarkOnErrorContainer
 )
 
+// Mode Noir (Nuit profonde / Pure Black for comfortable night reading on tablet)
+private val PureBlackColorScheme = darkColorScheme(
+    primary = GlacialCyanPrimary,
+    onPrimary = Color(0xFF000000),
+    primaryContainer = Color(0xFF082F49),
+    onPrimaryContainer = Color(0xFFE0F2FE),
+    secondary = LocalEmeraldSecondary,
+    onSecondary = Color(0xFF000000),
+    secondaryContainer = Color(0xFF052E24),
+    onSecondaryContainer = Color(0xFFD1FAE5),
+    tertiary = BackupAmberTertiary,
+    onTertiary = Color(0xFF000000),
+    tertiaryContainer = Color(0xFF451A03),
+    onTertiaryContainer = Color(0xFFFEF3C7),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFE5E7EB),
+    surface = Color(0xFF000000),
+    onSurface = Color(0xFFE5E7EB),
+    surfaceVariant = Color(0xFF111318),
+    onSurfaceVariant = Color(0xFF9CA3AF),
+    surfaceContainerLow = Color(0xFF090B0E),
+    surfaceContainer = Color(0xFF101318),
+    surfaceContainerHigh = Color(0xFF181C24),
+    outline = Color(0xFF272C36),
+    outlineVariant = Color(0xFF1C2029),
+    error = IceDarkError,
+    errorContainer = IceDarkErrorContainer,
+    onErrorContainer = IceDarkOnErrorContainer
+)
+
 private val LightColorScheme = lightColorScheme(
     primary = GlacialBluePrimaryLight,
     onPrimary = GlacialBlueOnPrimaryLight,
@@ -54,17 +84,107 @@ private val LightColorScheme = lightColorScheme(
     onTertiary = BackupAmberOnTertiaryLight,
     tertiaryContainer = BackupAmberContainerLight,
     onTertiaryContainer = BackupAmberOnContainerLight,
-    background = IceLightBackground,
+    background = Color(0xFFFFFFFF),
     onBackground = IceLightOnBackground,
-    surface = IceLightSurface,
+    surface = Color(0xFFFFFFFF),
     onSurface = IceLightOnBackground,
     surfaceVariant = IceLightSurfaceVariant,
     onSurfaceVariant = IceLightOnSurfaceVariant,
-    surfaceContainerLow = IceLightSurfaceContainerLow,
-    surfaceContainer = IceLightSurfaceContainer,
-    surfaceContainerHigh = IceLightSurfaceContainerHigh,
+    surfaceContainerLow = Color(0xFFF8FAFC),
+    surfaceContainer = Color(0xFFF1F5F9),
+    surfaceContainerHigh = Color(0xFFE2E8F0),
     outline = IceLightOutline,
     outlineVariant = IceLightOutlineVariant,
+    error = IceLightError,
+    errorContainer = IceLightErrorContainer,
+    onErrorContainer = IceLightOnErrorContainer
+)
+
+// Mode Sépia (Papier chaud anti-fatigue visuelle pour longue lecture)
+private val SepiaColorScheme = lightColorScheme(
+    primary = SepiaPrimary,
+    onPrimary = SepiaOnPrimary,
+    primaryContainer = SepiaPrimaryContainer,
+    onPrimaryContainer = SepiaOnPrimaryContainer,
+    secondary = SepiaSecondary,
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFD6EAE0),
+    onSecondaryContainer = Color(0xFF0E3B27),
+    tertiary = BackupAmberTertiaryLight,
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFF7E5BC),
+    onTertiaryContainer = Color(0xFF4E2D06),
+    background = SepiaBackground,
+    onBackground = SepiaOnBackground,
+    surface = SepiaSurface,
+    onSurface = SepiaOnBackground,
+    surfaceVariant = SepiaSurfaceContainer,
+    onSurfaceVariant = SepiaOnSurfaceVariant,
+    surfaceContainerLow = SepiaSurfaceLow,
+    surfaceContainer = SepiaSurfaceContainer,
+    surfaceContainerHigh = SepiaSurfaceHigh,
+    outline = SepiaOutline,
+    outlineVariant = SepiaOutlineVariant,
+    error = IceLightError,
+    errorContainer = IceLightErrorContainer,
+    onErrorContainer = IceLightOnErrorContainer
+)
+
+// Mode Émeraude (Bibliothèque islamique nocturne vert profond & or)
+private val EmeraldColorScheme = darkColorScheme(
+    primary = EmeraldPrimary,
+    onPrimary = EmeraldOnPrimary,
+    primaryContainer = EmeraldPrimaryContainer,
+    onPrimaryContainer = EmeraldOnPrimaryContainer,
+    secondary = EmeraldGold,
+    onSecondary = Color(0xFF1F1600),
+    secondaryContainer = EmeraldGoldContainer,
+    onSecondaryContainer = Color(0xFFFEF3C7),
+    tertiary = GlacialCyanPrimary,
+    onTertiary = Color(0xFF031B2A),
+    tertiaryContainer = Color(0xFF0C4A6E),
+    onTertiaryContainer = Color(0xFFE0F2FE),
+    background = EmeraldBackground,
+    onBackground = EmeraldOnBackground,
+    surface = EmeraldSurface,
+    onSurface = EmeraldOnBackground,
+    surfaceVariant = EmeraldSurfaceContainer,
+    onSurfaceVariant = EmeraldOnSurfaceVariant,
+    surfaceContainerLow = EmeraldSurfaceLow,
+    surfaceContainer = EmeraldSurfaceContainer,
+    surfaceContainerHigh = EmeraldSurfaceHigh,
+    outline = EmeraldOutline,
+    outlineVariant = EmeraldOutlineVariant,
+    error = IceDarkError,
+    errorContainer = IceDarkErrorContainer,
+    onErrorContainer = IceDarkOnErrorContainer
+)
+
+// Mode Sable (Lumière douce dorée)
+private val SandColorScheme = lightColorScheme(
+    primary = SandPrimary,
+    onPrimary = SandOnPrimary,
+    primaryContainer = SandPrimaryContainer,
+    onPrimaryContainer = SandOnPrimaryContainer,
+    secondary = SandSecondary,
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFCCFBF1),
+    onSecondaryContainer = Color(0xFF134E4A),
+    tertiary = GlacialBluePrimaryLight,
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = GlacialBlueContainerLight,
+    onTertiaryContainer = GlacialBlueOnContainerLight,
+    background = SandBackground,
+    onBackground = SandOnBackground,
+    surface = SandSurface,
+    onSurface = SandOnBackground,
+    surfaceVariant = SandSurfaceContainer,
+    onSurfaceVariant = SandOnSurfaceVariant,
+    surfaceContainerLow = SandSurfaceLow,
+    surfaceContainer = SandSurfaceContainer,
+    surfaceContainerHigh = SandSurfaceHigh,
+    outline = SandOutline,
+    outlineVariant = SandOutlineVariant,
     error = IceLightError,
     errorContainer = IceLightErrorContainer,
     onErrorContainer = IceLightOnErrorContainer
@@ -93,7 +213,21 @@ val LocalIceSemanticColors = staticCompositionLocalOf {
     )
 }
 
-enum class ThemeMode { SYSTEM, DARK, LIGHT }
+enum class ThemeMode(
+    val label: String,
+    val shortLabel: String,
+    val previewBg: Color,
+    val previewAccent: Color,
+    val isDarkMode: Boolean
+) {
+    DARK("Sombre", "Sombre", IceDarkBackground, GlacialCyanPrimary, true),
+    BLACK("Noir (Nuit)", "Noir", Color(0xFF000000), GlacialCyanPrimary, true),
+    EMERALD("Émeraude", "Émeraude", EmeraldBackground, EmeraldGold, true),
+    LIGHT("Blanc (Clair)", "Blanc", Color(0xFFFFFFFF), GlacialBluePrimaryLight, false),
+    SEPIA("Sépia (Papier)", "Sépia", SepiaBackground, SepiaPrimary, false),
+    SAND("Sable (Doré)", "Sable", SandBackground, SandPrimary, false),
+    SYSTEM("Système", "Auto", Color(0xFF334155), LocalEmeraldSecondary, true)
+}
 
 @Composable
 fun IceAiHybridTheme(
@@ -102,10 +236,17 @@ fun IceAiHybridTheme(
 ) {
     val isDark = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
+        else -> themeMode.isDarkMode
     }
-    val colorScheme = if (isDark) DarkColorScheme else LightColorScheme
+    val colorScheme = when (themeMode) {
+        ThemeMode.BLACK -> PureBlackColorScheme
+        ThemeMode.DARK -> DarkColorScheme
+        ThemeMode.EMERALD -> EmeraldColorScheme
+        ThemeMode.LIGHT -> LightColorScheme
+        ThemeMode.SEPIA -> SepiaColorScheme
+        ThemeMode.SAND -> SandColorScheme
+        ThemeMode.SYSTEM -> if (isDark) DarkColorScheme else LightColorScheme
+    }
     val semantic = IceSemanticColors(
         cloud = if (isDark) EngineCloudDark else EngineCloudLight,
         local = if (isDark) EngineLocalDark else EngineLocalLight,

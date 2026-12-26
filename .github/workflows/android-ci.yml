@@ -7,6 +7,10 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -27,14 +31,31 @@ jobs:
 
       - name: Ensure Android SDK 37 & licenses are ready
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-37" || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" >> "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "$SDK_ROOT/licenses/android-sdk-preview-license"
+          set +o pipefail
+          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          if [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ]; then
+            sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
+              sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+          fi
+          if [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ]; then
+            echo "::error::Android SDK 37 android.jar not found under $SDK_ROOT/platforms"
+            ls -la "$SDK_ROOT/platforms" || true
+            exit 1
+          fi
+          echo "SDK 37 verified under $SDK_ROOT"
 
       - name: Restore debug.keystore from base64 (gitignored binary)
         run: |
-          if [ -s debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ -s debug.keystore.base64 ] && tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore && keytool -list -keystore debug.keystore -storepass android > /dev/null 2>&1; then
+            echo "Restored and verified debug.keystore from debug.keystore.base64"
           else
+            echo "Generating fresh fallback debug.keystore"
+            rm -f debug.keystore
             keytool -genkeypair -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
@@ -47,23 +68,33 @@ jobs:
 
       - name: Run Unit Tests, Lint & Assemble Debug APK
         env:
-          GRADLE_OPTS: "-Xmx3g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false"
+          GRADLE_OPTS: "-Xmx512m -Dorg.gradle.daemon=false"
         run: |
-          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace
+          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+            --max-workers=2 --no-daemon --stacktrace
 
       - name: Optional Signed Release APK (when keystore secrets are configured)
-        if: ${{ secrets.UPLOAD_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
         env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          GRADLE_OPTS: "-Xmx3g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false"
+          GRADLE_OPTS: "-Xmx512m -Dorg.gradle.daemon=false"
         run: |
-          echo "${{ secrets.UPLOAD_KEYSTORE_BASE64 }}" | base64 -d > my-upload-key.jks
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          if [ -n "${UPLOAD_KEYSTORE_BASE64:-}" ] && [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            printf '%s' "$UPLOAD_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
+            ./gradlew :app:assembleRelease \
+              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+              --max-workers=2 --no-daemon --stacktrace
+            rm -f my-upload-key.jks
+          else
+            echo "Release signing secrets not configured; skipping release APK."
+          fi
 
       - name: Compute APK SHA-256
         run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
           sha256sum app/build/outputs/apk/debug/app-debug.apk | tee app-debug.apk.sha256
 
       - name: Upload Debug APK Artifact

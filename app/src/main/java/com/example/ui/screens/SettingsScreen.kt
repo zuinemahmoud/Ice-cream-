@@ -32,6 +32,7 @@ import com.example.engine.RoutingMode
 import com.example.ui.MainSettingsState
 import com.example.ui.components.IceCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.ThemeSwatchRow
 import com.example.ui.theme.ThemeMode
 
 @Composable
@@ -43,6 +44,8 @@ fun SettingsScreen(
     onLowMemoryToggle: (Boolean) -> Unit,
     onMaxHistoryChange: (Int) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onReaderFontSizeChange: (Int) -> Unit = {},
+    onShowTranslationChange: (Boolean) -> Unit = {},
     onSaveSystemPrompt: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -125,24 +128,36 @@ fun SettingsScreen(
             }
         }
 
-        // Theme Picker
+        // Theme Picker (All 7 Themes) & Reader Comfort
         item {
             IceCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Apparence", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        ThemeMode.DARK to "Sombre",
-                        ThemeMode.LIGHT to "Clair",
-                        ThemeMode.SYSTEM to "Système"
-                    ).forEach { (mode, label) ->
-                        FilterChip(
-                            selected = settings.themeMode == mode,
-                            onClick = { onThemeModeChange(mode) },
-                            label = { Text(label) }
-                        )
-                    }
-                }
+                Text("Apparence (${ThemeMode.entries.size} thèmes)", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Thème actif : ${settings.themeMode.label}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                ThemeSwatchRow(selected = settings.themeMode, onSelect = onThemeModeChange)
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    "Taille de lecture (Coran, Hadith, Livres) : ${settings.readerFontSizeSp} sp",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = settings.readerFontSizeSp.toFloat(),
+                    onValueChange = { onReaderFontSizeChange(it.toInt()) },
+                    valueRange = 14f..26f,
+                    steps = 5
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                SettingSwitchRow(
+                    title = "Afficher la traduction française",
+                    subtitle = "Masquez-la pour une lecture concentrée en arabe uniquement.",
+                    checked = settings.showTranslation,
+                    onCheckedChange = onShowTranslationChange
+                )
             }
         }
 

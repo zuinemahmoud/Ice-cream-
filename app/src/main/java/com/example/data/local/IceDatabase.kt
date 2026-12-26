@@ -11,9 +11,14 @@ import androidx.room.RoomDatabase
         DiscoveredModelEntity::class,
         ConversationEntity::class,
         MessageEntity::class,
-        AppPreferenceEntity::class
+        AppPreferenceEntity::class,
+        CachedSurahEntity::class,
+        CachedAyahEntity::class,
+        CachedHadithEntity::class,
+        LibraryBookEntity::class,
+        AudioItemEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class IceDatabase : RoomDatabase() {
@@ -22,6 +27,7 @@ abstract class IceDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao
     abstract fun messageDao(): MessageDao
     abstract fun preferenceDao(): PreferenceDao
+    abstract fun libraryDao(): LibraryDao
 
     companion object {
         @Volatile
