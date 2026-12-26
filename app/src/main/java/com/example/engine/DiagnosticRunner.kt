@@ -7,8 +7,6 @@ import android.os.Build
 import com.example.data.local.ProviderEntity
 import com.example.data.network.CloudAiEngine
 import com.example.data.network.DiscoveryResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
@@ -35,159 +33,182 @@ class DiagnosticRunner(
     private val cloudEngine: CloudAiEngine,
     private val localEngine: LocalAiEngine
 ) {
-    suspend fun runFullDiagnostic(providers: List<ProviderEntity>): DiagnosticReport =
-        withContext(Dispatchers.IO) {
-            val items = mutableListOf<DiagnosticItem>()
-            val mem = memoryManager.snapshot()
+    fun runFullDiagnostic(providers: List<ProviderEntity>): DiagnosticReport {
+        val items = mutableListOf<DiagnosticItem>()
+        val mem = memoryManager.snapshot()
 
-            // 1. Hardware & Android OS
-            val abis = Build.SUPPORTED_ABIS.joinToString(", ")
-            items += DiagnosticItem(
-                category = "Matériel",
-                title = "Appareil exécuté",
-                value = "${Build.MANUFACTURER} ${Build.MODEL}",
-                detail = "Build : ${Build.DEVICE} · Carte : ${Build.HARDWARE}",
-                ok = true
-            )
-            items += DiagnosticItem(
-                category = "Matériel",
-                title = "Version Android & API",
-                value = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-                detail = "Cible historique du brief : Galaxy Tab 10.1 GT-P7500 (Android 4.0.4, API 15). Cette build tourne sous API ≥ 24 pour Compose & TLS moderne.",
-                ok = Build.VERSION.SDK_INT >= 24
-            )
-            items += DiagnosticItem(
-                category = "Matériel",
-                title = "Architecture CPU",
-                value = abis.ifBlank { "Inconnue" },
-                detail = "Note GT-P7500 : Tegra 2 T20 (Cortex-A9 double cœur 1 GHz) sans instructions NEON — limite fortement les LLM natifs ARMv7.",
-                ok = abis.isNotBlank()
-            )
-            items += DiagnosticItem(
-                category = "Mémoire",
-                title = "RAM disponible / totale",
-                value = "${mem.availableRamMb} Mo / ${mem.totalRamMb} Mo (${mem.headroomLabel})",
-                detail = "Heap JVM : ${mem.heapUsedMb} Mo / ${mem.heapMaxMb} Mo · Drapeau lowMemory : ${mem.lowMemoryFlag}",
-                ok = !mem.lowMemoryFlag && mem.availableRamMb > 85
-            )
+        val abis = if (Build.VERSION.SDK_INT >= 21) {
+            Build.SUPPORTED_ABIS.joinToString(", ")
+        } else {
+            @Suppress("DEPRECATION")
+            listOfNotNull(Build.CPU_ABI, Build.CPU_ABI2)
+                .filter { it.isNotBlank() && it != "unknown" }
+                .joinToString(", ")
+        }
 
-            // 2. Connectivity & Wi-Fi
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            val network = cm?.activeNetwork
-            val caps = cm?.getNetworkCapabilities(network)
-            val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-            val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-            val isCell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        items += DiagnosticItem(
+            category = "Matériel",
+            title = "Appareil exécuté",
+            value = "${Build.MANUFACTURER} ${Build.MODEL}",
+            detail = "Build : ${Build.DEVICE} · Carte : ${Build.HARDWARE}",
+            ok = true
+        )
+        items += DiagnosticItem(
+            category = "Matériel",
+            title = "Version Android & API",
+            value = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            detail = if (Build.VERSION.SDK_INT <= 15) {
+                "Mode natif léger Android 4.0.1–4.0.4 (API ${Build.VERSION.SDK_INT}) actif sans AndroidX/Compose."
+            } else {
+                "Build universelle légère compatible Android 4.0.1+ (API 14 → ${Build.VERSION.SDK_INT})."
+            },
+            ok = Build.VERSION.SDK_INT >= 14
+        )
+        items += DiagnosticItem(
+            category = "Matériel",
+            title = "Architecture CPU",
+            value = abis.ifBlank { "Inconnue" },
+            detail = "Note GT-P7500 : Tegra 2 T20 (Cortex-A9 double cœur 1 GHz) sans instructions NEON — limite fortement les LLM natifs ARMv7.",
+            ok = abis.isNotBlank()
+        )
+        items += DiagnosticItem(
+            category = "Mémoire",
+            title = "RAM disponible / totale",
+            value = "${mem.availableRamMb} Mo / ${mem.totalRamMb} Mo (${mem.headroomLabel})",
+            detail = "Heap JVM : ${mem.heapUsedMb} Mo / ${mem.heapMaxMb} Mo · Drapeau lowMemory : ${mem.lowMemoryFlag}",
+            ok = !mem.lowMemoryFlag && mem.availableRamMb > 85
+        )
+
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val hasInternet: Boolean
+        val isWifi: Boolean
+        val isCell: Boolean
+        val netDetail: String
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            isCell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            netDetail = "Capacité Internet : $hasInternet · Validation système : ${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true}"
+        } else {
+            @Suppress("DEPRECATION")
+            val activeInfo = cm?.activeNetworkInfo
+            @Suppress("DEPRECATION")
+            hasInternet = activeInfo?.isConnected == true
+            @Suppress("DEPRECATION")
+            isWifi = activeInfo?.type == ConnectivityManager.TYPE_WIFI
+            @Suppress("DEPRECATION")
+            isCell = activeInfo?.type == ConnectivityManager.TYPE_MOBILE
+            @Suppress("DEPRECATION")
+            netDetail = "Réseau actif (API ${Build.VERSION.SDK_INT}) : ${activeInfo?.typeName ?: "aucun"} · Connecté : $hasInternet"
+        }
+
+        items += DiagnosticItem(
+            category = "Réseau",
+            title = "Connexion Wi-Fi / Réseau",
+            value = when {
+                isWifi -> "Wi-Fi actif"
+                isCell -> "Données mobiles"
+                hasInternet -> "Connecté"
+                else -> "Hors ligne"
+            },
+            detail = netDetail,
+            ok = hasInternet
+        )
+
+        val targetHost = resolveDiagnosticHost(providers)
+        val dnsOk = try {
+            val addr = InetAddress.getByName(targetHost)
             items += DiagnosticItem(
                 category = "Réseau",
-                title = "Connexion Wi-Fi / Réseau",
-                value = when {
-                    isWifi -> "Wi-Fi actif"
-                    isCell -> "Données mobiles"
-                    hasInternet -> "Connecté"
-                    else -> "Hors ligne"
-                },
-                detail = "Capacité Internet : $hasInternet · Validation système : ${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true}",
-                ok = hasInternet
+                title = "Résolution DNS ($targetHost)",
+                value = addr.hostAddress ?: "OK",
+                detail = "Résolution nominale réussie.",
+                ok = true
             )
+            true
+        } catch (e: Exception) {
+            items += DiagnosticItem(
+                category = "Réseau",
+                title = "Résolution DNS ($targetHost)",
+                value = "Échec",
+                detail = e.localizedMessage ?: "Hôte inaccessible",
+                ok = false
+            )
+            false
+        }
 
-            // 3. DNS + TLS/HTTPS handshake probe (strict default TrustManager)
-            val targetHost = resolveDiagnosticHost(providers)
-            val dnsOk = try {
-                val addr = InetAddress.getByName(targetHost)
-                items += DiagnosticItem(
-                    category = "Réseau",
-                    title = "Résolution DNS ($targetHost)",
-                    value = addr.hostAddress ?: "OK",
-                    detail = "Résolution nominale réussie.",
-                    ok = true
-                )
-                true
-            } catch (e: Exception) {
-                items += DiagnosticItem(
-                    category = "Réseau",
-                    title = "Résolution DNS ($targetHost)",
-                    value = "Échec",
-                    detail = e.localizedMessage ?: "Hôte inaccessible",
-                    ok = false
-                )
-                false
-            }
+        if (dnsOk) {
+            runTlsProbe(targetHost, items)
+        } else {
+            items += DiagnosticItem(
+                category = "Sécurité TLS",
+                title = "Poignée de main HTTPS / TLS",
+                value = "Ignorée (DNS absent)",
+                detail = "Vérifiez la connexion Wi-Fi avant le test TLS.",
+                ok = false
+            )
+        }
 
-            if (dnsOk) {
-                runTlsProbe(targetHost, items)
-            } else {
-                items += DiagnosticItem(
-                    category = "Sécurité TLS",
-                    title = "Poignée de main HTTPS / TLS",
-                    value = "Ignorée (DNS absent)",
-                    detail = "Vérifiez la connexion Wi-Fi avant le test TLS.",
-                    ok = false
-                )
-            }
-
-            // 4. Configured Providers & Models
-            if (providers.isEmpty()) {
-                items += DiagnosticItem(
-                    category = "Fournisseurs",
-                    title = "Profils Cloud",
-                    value = "0 configuré",
-                    detail = "Ajoutez ou activez un fournisseur OpenAI-compatible, Gemini ou passerelle HTTPS.",
-                    ok = false
-                )
-            } else {
-                providers.sortedBy { it.priority }.forEach { p ->
-                    val label = "P${p.priority} · ${p.name}"
-                    if (!p.enabled) {
-                        items += DiagnosticItem(
+        if (providers.isEmpty()) {
+            items += DiagnosticItem(
+                category = "Fournisseurs",
+                title = "Profils Cloud",
+                value = "0 configuré",
+                detail = "Ajoutez ou activez un fournisseur OpenAI-compatible, Gemini ou passerelle HTTPS.",
+                ok = false
+            )
+        } else {
+            providers.sortedBy { it.priority }.forEach { p ->
+                val label = "P${p.priority} · ${p.name}"
+                if (!p.enabled) {
+                    items += DiagnosticItem(
+                        category = "Fournisseurs",
+                        title = label,
+                        value = "Désactivé",
+                        detail = "URL : ${p.baseUrl} · Modèle : ${p.modelId.ifBlank { "non défini" }}",
+                        ok = true
+                    )
+                } else {
+                    when (val discovery = cloudEngine.discoverModels(p)) {
+                        is DiscoveryResult.Success -> items += DiagnosticItem(
                             category = "Fournisseurs",
                             title = label,
-                            value = "Désactivé",
-                            detail = "URL : ${p.baseUrl} · Modèle : ${p.modelId.ifBlank { "non défini" }}",
+                            value = "Accessible (${discovery.latencyMs} ms)",
+                            detail = "${discovery.models.size} modèles découverts via ${discovery.endpointUsed}",
                             ok = true
                         )
-                    } else {
-                        val discovery = cloudEngine.discoverModels(p)
-                        when (discovery) {
-                            is DiscoveryResult.Success -> items += DiagnosticItem(
-                                category = "Fournisseurs",
-                                title = label,
-                                value = "Accessible (${discovery.latencyMs} ms)",
-                                detail = "${discovery.models.size} modèles découverts via ${discovery.endpointUsed}",
-                                ok = true
-                            )
-                            is DiscoveryResult.Failure -> items += DiagnosticItem(
-                                category = "Fournisseurs",
-                                title = label,
-                                value = "Inaccessible",
-                                detail = discovery.message,
-                                ok = false
-                            )
-                        }
+                        is DiscoveryResult.Failure -> items += DiagnosticItem(
+                            category = "Fournisseurs",
+                            title = label,
+                            value = "Inaccessible",
+                            detail = discovery.message,
+                            ok = false
+                        )
                     }
                 }
             }
-
-            // 5. Local micro-LLM compatibility
-            items += DiagnosticItem(
-                category = "Moteur local",
-                title = "Runtime micro-LLM natif",
-                value = "Non embarqué (Prêt JNI)",
-                detail = localEngine.backendCompatibilityNote(mem),
-                ok = true
-            )
-            items += DiagnosticItem(
-                category = "Moteur local",
-                title = "Utilitaires hors ligne Kotlin/SQLite",
-                value = "Opérationnels",
-                detail = "Recherche d'historique, statistiques, résumé extractif et lexique FR/EN/AR disponibles sans réseau.",
-                ok = true
-            )
-
-            val ts = System.currentTimeMillis()
-            val textReport = formatPlainTextReport(items, ts)
-            DiagnosticReport(ts, items, textReport)
         }
+
+        items += DiagnosticItem(
+            category = "Moteur local",
+            title = "Runtime micro-LLM natif",
+            value = "Non embarqué (Prêt JNI)",
+            detail = localEngine.backendCompatibilityNote(mem),
+            ok = true
+        )
+        items += DiagnosticItem(
+            category = "Moteur local",
+            title = "Utilitaires hors ligne Kotlin/SQLite",
+            value = "Opérationnels",
+            detail = "Recherche d'historique, Coran/Hadith en cache, statistiques, résumé extractif et lexique FR/EN/AR disponibles sans réseau.",
+            ok = true
+        )
+
+        val ts = System.currentTimeMillis()
+        val textReport = formatPlainTextReport(items, ts)
+        return DiagnosticReport(ts, items, textReport)
+    }
 
     private fun resolveDiagnosticHost(providers: List<ProviderEntity>): String {
         val activeUrl = providers.firstOrNull { it.enabled && it.baseUrl.startsWith("https://") }?.baseUrl
@@ -223,7 +244,7 @@ class DiagnosticRunner(
                 category = "Sécurité TLS",
                 title = "HTTPS / TLS ($host:443)",
                 value = "Échec TLS",
-                detail = "Certificat ou protocole refusé : ${e.localizedMessage ?: "erreur SSL"}. La validation stricte n'est jamais désactivée.",
+                detail = "Certificat ou protocole refusé : ${e.localizedMessage ?: "erreur SSL"}. Sur Android 4.0.1–4.0.4, utilisez une passerelle HTTPS locale ou TLS 1.0 compatible.",
                 ok = false
             )
         } finally {
@@ -248,8 +269,8 @@ class DiagnosticRunner(
                 }
                 appendLine()
             }
-            appendLine("Note d'architecture GT-P7500 (Android 4.0.4 / API 15 · 500 Mo RAM) :")
-            appendLine("  - TLS 1.2/1.3 absent nativement d'OpenSSL 1.0.0 → passerelle HTTPS personnelle recommandée.")
+            appendLine("Note d'architecture GT-P7500 (Android 4.0.1–4.0.4 / API 14–15 · 500 Mo RAM) :")
+            appendLine("  - TLS 1.2/1.3 absent nativement d'OpenSSL 1.0.0 sur stock 4.0.x → passerelle HTTPS personnelle recommandée pour API Cloud.")
             appendLine("  - Tegra 2 T20 Cortex-A9 sans NEON + 500 Mo RAM → exécution LLM locale moderne non viable sans test matériel dédié.")
             appendLine("  - Aucun test sur matériel physique GT-P7500 n'a été effectué par cet environnement.")
         }

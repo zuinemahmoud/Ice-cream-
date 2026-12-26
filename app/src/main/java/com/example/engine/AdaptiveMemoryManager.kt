@@ -2,8 +2,11 @@ package com.example.engine
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import com.example.data.network.ChatTurn
-import kotlinx.coroutines.sync.Mutex
+import java.io.BufferedReader
+import java.io.FileReader
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class MemorySnapshot(
     val totalRamMb: Long,
@@ -33,8 +36,13 @@ data class MemorySnapshot(
 
 class AdaptiveMemoryManager(private val context: Context) {
 
-    // Prevents concurrent generations to avoid RAM spikes on 500 MB tablets.
-    val generationMutex = Mutex()
+    // Prevents concurrent generations to avoid RAM spikes on 500 MB tablets (API 14+ safe).
+    private val generating = AtomicBoolean(false)
+
+    fun tryAcquireGeneration(): Boolean = generating.compareAndSet(false, true)
+    fun releaseGeneration() {
+        generating.set(false)
+    }
 
     fun snapshot(): MemorySnapshot {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -44,7 +52,12 @@ class AdaptiveMemoryManager(private val context: Context) {
         val rt = Runtime.getRuntime()
         val heapMaxMb = rt.maxMemory() / (1024 * 1024)
         val heapUsedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
-        val totalRamMb = info.totalMem / (1024 * 1024)
+        val totalBytes = if (Build.VERSION.SDK_INT >= 16) {
+            info.totalMem
+        } else {
+            readTotalMemBytesFromProc()
+        }
+        val totalRamMb = totalBytes / (1024 * 1024)
         val availRamMb = info.availMem / (1024 * 1024)
 
         return MemorySnapshot(
@@ -57,6 +70,18 @@ class AdaptiveMemoryManager(private val context: Context) {
         )
     }
 
+    private fun readTotalMemBytesFromProc(): Long {
+        return try {
+            BufferedReader(FileReader("/proc/meminfo")).use { reader ->
+                val line = reader.readLine() ?: return 500L * 1024L * 1024L
+                val kb = line.replace(Regex("[^0-9]"), "").toLongOrNull() ?: (500L * 1024L)
+                kb * 1024L
+            }
+        } catch (_: Exception) {
+            500L * 1024L * 1024L
+        }
+    }
+
     fun shouldPreClean(snapshot: MemorySnapshot): Boolean =
         snapshot.lowMemoryFlag || (snapshot.availableRamMb in 1..110)
 
@@ -66,10 +91,6 @@ class AdaptiveMemoryManager(private val context: Context) {
     fun recommendedMessageWindowLimit(lowMemoryMode: Boolean): Int =
         if (lowMemoryMode) 40 else 120
 
-    /**
-     * Truncates conversation turns to respect context token budget (~4 chars/token)
-     * and ultra-tight RAM ceiling on 500 MB tablets.
-     */
     fun trimContext(
         turns: List<ChatTurn>,
         maxTokens: Int,

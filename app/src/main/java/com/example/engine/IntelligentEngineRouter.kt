@@ -3,6 +3,7 @@ package com.example.engine
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import com.example.data.local.EngineSource
 import com.example.data.local.ProviderEntity
 import com.example.data.network.ChatTurn
@@ -48,16 +49,20 @@ sealed class RouteOutcome {
 class IntelligentEngineRouter(
     private val context: Context,
     private val cloudEngine: CloudAiEngine,
-    private val localEngine: LocalAiEngine,
     private val memoryManager: AdaptiveMemoryManager
 ) {
 
     fun isNetworkAvailable(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return false
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } else {
+            @Suppress("DEPRECATION")
+            cm.activeNetworkInfo?.isConnected == true
+        }
     }
 
     fun sourceForPriority(priority: Int): EngineSource {
@@ -68,7 +73,7 @@ class IntelligentEngineRouter(
         }
     }
 
-    suspend fun route(
+    fun route(
         mode: RoutingMode,
         providers: List<ProviderEntity>,
         messages: List<ChatTurn>,
@@ -77,7 +82,8 @@ class IntelligentEngineRouter(
         lowMemoryMode: Boolean,
         requireFallbackConsent: Boolean,
         startFromProviderIndex: Int = 0,
-        consentGrantedForCurrentFallback: Boolean = false
+        consentGrantedForCurrentFallback: Boolean = false,
+        cancelToken: IceCancelToken? = null
     ): RouteOutcome {
         val activeProviders = providers
             .filter { it.enabled }
@@ -135,6 +141,9 @@ class IntelligentEngineRouter(
         var lastErrorKind = CloudErrorKind.UNKNOWN
 
         while (idx < activeProviders.size) {
+            if (cancelToken?.isCancelled == true) {
+                return RouteOutcome.ExplicitFailure("Génération interrompue par l'utilisateur.", CloudErrorKind.CANCELLED)
+            }
             val provider = activeProviders[idx]
             val source = sourceForPriority(provider.priority)
             val trimmedMessages = memoryManager.trimContext(
@@ -148,7 +157,8 @@ class IntelligentEngineRouter(
                 provider = provider,
                 messages = trimmedMessages,
                 systemPrompt = systemPrompt,
-                maxTokensOverride = if (lowMemoryMode) provider.maxOutputTokens.coerceAtMost(384) else null
+                maxTokensOverride = if (lowMemoryMode) provider.maxOutputTokens.coerceAtMost(384) else null,
+                cancelToken = cancelToken
             )
 
             when (result) {
@@ -167,7 +177,6 @@ class IntelligentEngineRouter(
                     lastErrorMsg = result.message
                     lastErrorKind = result.kind
 
-                    // Respect user cancellations, auth errors, quota errors, and TLS failures explicitly!
                     if (result.kind == CloudErrorKind.CANCELLED) {
                         return RouteOutcome.ExplicitFailure(result.message, result.kind)
                     }
@@ -192,7 +201,6 @@ class IntelligentEngineRouter(
                         result.kind == CloudErrorKind.TLS_FAILURE ||
                         result.kind == CloudErrorKind.INSECURE_URL
                     ) {
-                        // Never silently switch provider on Auth, Quota, or TLS error!
                         return RouteOutcome.ExplicitFailure(result.message, result.kind)
                     } else {
                         break

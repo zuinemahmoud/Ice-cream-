@@ -1,6 +1,6 @@
 package com.example.data.local
 
-import kotlinx.coroutines.flow.Flow
+import com.example.engine.IceState
 
 object PrefKeys {
     const val ROUTING_MODE = "routing_mode" // AUTO, CLOUD_ONLY, LOCAL_ONLY
@@ -9,25 +9,34 @@ object PrefKeys {
     const val LOW_MEMORY_MODE = "low_memory_mode" // true / false
     const val MAX_HISTORY_MESSAGES = "max_history_messages" // e.g. 6
     const val DEFAULT_SYSTEM_PROMPT = "default_system_prompt"
-    const val THEME_MODE = "theme_mode" // DARK, BLACK, EMERALD, LIGHT, SEPIA, SAND, SYSTEM
+    const val THEME_MODE = "theme_mode"
     const val READER_FONT_SIZE = "reader_font_size" // 14..26 sp
     const val SHOW_TRANSLATION = "show_translation" // true / false
-    const val FAVORITES_CSV = "favorites_csv" // comma-separated ids
-    const val LAST_READ_SURAH = "last_read_surah" // surah number
-    const val BOOK_PAGE_PREFIX = "book_page_" // + bookId -> pageIndex
+    const val FAVORITES_CSV = "favorites_csv"
+    const val LAST_READ_SURAH = "last_read_surah"
+    const val BOOK_PAGE_PREFIX = "book_page_"
+    const val TTS_LANGUAGE = "tts_language" // AUTO, FR, AR, EN
+    const val TTS_RATE = "tts_rate" // 0.6..2.0
+    const val STT_LANGUAGE = "stt_language" // FR, AR, EN
 }
 
-class IceRepository(private val db: IceDatabase) {
+class IceRepository(private val db: IceDbHelper) {
 
-    val providers: Flow<List<ProviderEntity>> = db.providerDao().observeAll()
-    val allModels: Flow<List<DiscoveredModelEntity>> = db.discoveredModelDao().observeAll()
-    val conversationCount: Flow<Int> = db.conversationDao().observeCount()
-    val preferences: Flow<List<AppPreferenceEntity>> = db.preferenceDao().observeAll()
+    val providers = IceState<List<ProviderEntity>>(emptyList())
+    val allModels = IceState<List<DiscoveredModelEntity>>(emptyList())
+    val conversationCount = IceState(0)
+    val preferences = IceState<List<AppPreferenceEntity>>(emptyList())
 
-    suspend fun ensureSeededDefaults() {
-        if (db.providerDao().count() == 0) {
-            // Seed 3 unconfigured profiles (no fake API keys!) illustrating Primary + Backup 1 + Backup 2
-            db.providerDao().insert(
+    fun refreshAllObservers() {
+        providers.set(db.getAllProviders())
+        allModels.set(db.getAllModels())
+        conversationCount.set(db.conversationCount())
+        preferences.set(db.getAllPreferences())
+    }
+
+    fun ensureSeededDefaults() {
+        if (db.providerCount() == 0) {
+            db.insertProvider(
                 ProviderEntity(
                     name = "Principal (OpenAI-Compatible)",
                     type = ProviderType.OPENAI_COMPATIBLE.name,
@@ -44,7 +53,7 @@ class IceRepository(private val db: IceDatabase) {
                     lastStatus = "Clé API requise"
                 )
             )
-            db.providerDao().insert(
+            db.insertProvider(
                 ProviderEntity(
                     name = "Secours 1 (Gemini REST)",
                     type = ProviderType.GEMINI_REST.name,
@@ -61,7 +70,7 @@ class IceRepository(private val db: IceDatabase) {
                     lastStatus = "Clé API requise"
                 )
             )
-            db.providerDao().insert(
+            db.insertProvider(
                 ProviderEntity(
                     name = "Secours 2 (Passerelle HTTPS)",
                     type = ProviderType.PERSONAL_GATEWAY.name,
@@ -79,45 +88,53 @@ class IceRepository(private val db: IceDatabase) {
                 )
             )
         }
-        if (db.preferenceDao().getValue(PrefKeys.ROUTING_MODE) == null) {
-            setPref(PrefKeys.ROUTING_MODE, "AUTO")
-            setPref(PrefKeys.REQUIRE_FALLBACK_CONSENT, "true")
-            setPref(PrefKeys.LOCAL_ENGINE_ENABLED, "true")
-            setPref(PrefKeys.LOW_MEMORY_MODE, "true")
-            setPref(PrefKeys.MAX_HISTORY_MESSAGES, "6")
-            setPref(PrefKeys.THEME_MODE, "DARK")
-            setPref(
+        if (db.getPreference(PrefKeys.ROUTING_MODE) == null) {
+            db.setPreference(PrefKeys.ROUTING_MODE, "AUTO")
+            db.setPreference(PrefKeys.REQUIRE_FALLBACK_CONSENT, "true")
+            db.setPreference(PrefKeys.LOCAL_ENGINE_ENABLED, "true")
+            db.setPreference(PrefKeys.LOW_MEMORY_MODE, "true")
+            db.setPreference(PrefKeys.MAX_HISTORY_MESSAGES, "6")
+            db.setPreference(PrefKeys.THEME_MODE, "DARK")
+            db.setPreference(
                 PrefKeys.DEFAULT_SYSTEM_PROMPT,
                 "Tu es ICE AI Hybrid, un assistant concis optimisé pour tablette à mémoire limitée (500 Mo RAM). Réponds clairement et brièvement dans la langue de l'utilisateur."
             )
         }
+        refreshAllObservers()
     }
 
-    suspend fun getProviders(): List<ProviderEntity> = db.providerDao().getAll()
-    suspend fun getProvider(id: Long): ProviderEntity? = db.providerDao().getById(id)
+    fun getProviders(): List<ProviderEntity> = db.getAllProviders()
+    fun getProvider(id: Long): ProviderEntity? = db.getProviderById(id)
 
-    suspend fun saveProvider(provider: ProviderEntity): Long {
-        return if (provider.id == 0L) {
-            db.providerDao().insert(provider)
+    fun saveProvider(provider: ProviderEntity): Long {
+        val id = if (provider.id == 0L) {
+            db.insertProvider(provider)
         } else {
-            db.providerDao().update(provider)
+            db.updateProvider(provider)
             provider.id
         }
+        providers.set(db.getAllProviders())
+        return id
     }
 
-    suspend fun deleteProvider(provider: ProviderEntity) = db.providerDao().delete(provider)
-
-    fun observeModelsForProvider(providerId: Long): Flow<List<DiscoveredModelEntity>> =
-        db.discoveredModelDao().observeForProvider(providerId)
-
-    suspend fun replaceAutoDiscoveredModels(providerId: Long, models: List<DiscoveredModelEntity>) {
-        db.discoveredModelDao().clearUnverifiedAuto(providerId)
-        db.discoveredModelDao().upsertAll(models)
+    fun deleteProvider(provider: ProviderEntity) {
+        db.deleteProvider(provider.id)
+        providers.set(db.getAllProviders())
+        allModels.set(db.getAllModels())
     }
 
-    suspend fun upsertModel(model: DiscoveredModelEntity) = db.discoveredModelDao().upsert(model)
+    fun replaceAutoDiscoveredModels(providerId: Long, models: List<DiscoveredModelEntity>) {
+        db.clearUnverifiedAutoModels(providerId)
+        db.upsertModels(models)
+        allModels.set(db.getAllModels())
+    }
 
-    suspend fun markModelVerification(
+    fun upsertModel(model: DiscoveredModelEntity) {
+        db.upsertModel(model)
+        allModels.set(db.getAllModels())
+    }
+
+    fun markModelVerification(
         providerId: Long,
         modelId: String,
         verified: Boolean,
@@ -125,47 +142,36 @@ class IceRepository(private val db: IceDatabase) {
         error: String
     ) {
         val now = System.currentTimeMillis()
-        db.discoveredModelDao().updateVerification(
-            providerId = providerId,
-            modelId = modelId,
-            verified = verified,
-            latencyMs = latencyMs,
-            error = error,
-            updatedAt = now
-        )
-        val provider = db.providerDao().getById(providerId)
+        db.updateModelVerification(providerId, modelId, verified, latencyMs, error, now)
+        val provider = db.getProviderById(providerId)
         if (provider != null) {
-            val status = if (verified) {
-                "OK (${latencyMs} ms)"
-            } else {
-                "Échec: ${error.take(60)}"
-            }
-            db.providerDao().update(
+            val status = if (verified) "OK (${latencyMs} ms)" else "Échec: ${error.take(60)}"
+            db.updateProvider(
                 provider.copy(
                     lastVerifiedAt = if (verified) now else provider.lastVerifiedAt,
                     lastVerifiedModel = if (verified) modelId else provider.lastVerifiedModel,
                     lastStatus = status
                 )
             )
+            providers.set(db.getAllProviders())
         }
+        allModels.set(db.getAllModels())
     }
 
-    fun observeConversations(limit: Int = 40, offset: Int = 0): Flow<List<ConversationEntity>> =
-        db.conversationDao().observePage(limit, offset)
+    fun getConversations(query: String, limit: Int): List<ConversationEntity> {
+        return if (query.isBlank()) db.getConversationsPage(limit, 0)
+        else db.searchConversations(query.trim())
+    }
 
-    fun searchConversations(query: String): Flow<List<ConversationEntity>> =
-        db.conversationDao().search(query)
+    fun searchMessages(query: String): List<MessageEntity> = db.searchMessageContent(query)
 
-    suspend fun searchMessages(query: String): List<MessageEntity> =
-        db.messageDao().searchContent(query)
-
-    suspend fun createConversation(
+    fun createConversation(
         title: String,
         moduleType: String = "CHAT",
         systemPrompt: String = ""
     ): Long {
         val now = System.currentTimeMillis()
-        return db.conversationDao().insert(
+        val id = db.insertConversation(
             ConversationEntity(
                 title = title.trim().ifEmpty { "Nouvelle conversation" }.take(80),
                 moduleType = moduleType,
@@ -174,15 +180,17 @@ class IceRepository(private val db: IceDatabase) {
                 updatedAt = now
             )
         )
+        conversationCount.set(db.conversationCount())
+        return id
     }
 
-    fun observeMessages(conversationId: Long, limit: Int = 100): Flow<List<MessageEntity>> =
-        db.messageDao().observeForConversation(conversationId, limit)
+    fun getMessages(conversationId: Long, limit: Int = 100): List<MessageEntity> =
+        db.getMessagesForConversation(conversationId, limit)
 
-    suspend fun getRecentMessages(conversationId: Long, limit: Int): List<MessageEntity> =
-        db.messageDao().getRecentMessages(conversationId, limit).reversed()
+    fun getRecentMessages(conversationId: Long, limit: Int): List<MessageEntity> =
+        db.getRecentMessagesDesc(conversationId, limit).reversed()
 
-    suspend fun appendMessage(
+    fun appendMessage(
         conversationId: Long,
         role: String,
         content: String,
@@ -192,7 +200,7 @@ class IceRepository(private val db: IceDatabase) {
         latencyMs: Long = 0L,
         isError: Boolean = false
     ): Long {
-        val msgId = db.messageDao().insert(
+        val msgId = db.insertMessage(
             MessageEntity(
                 conversationId = conversationId,
                 role = role,
@@ -205,14 +213,14 @@ class IceRepository(private val db: IceDatabase) {
                 timestamp = System.currentTimeMillis()
             )
         )
-        val conv = db.conversationDao().getById(conversationId)
+        val conv = db.getConversationById(conversationId)
         if (conv != null) {
             val newTitle = if (conv.messageCount == 0 && role == "user") {
                 content.replace("\n", " ").trim().take(48).ifEmpty { conv.title }
             } else {
                 conv.title
             }
-            db.conversationDao().update(
+            db.updateConversation(
                 conv.copy(
                     title = newTitle,
                     lastEngineUsed = if (role == "assistant") engineSource.name else conv.lastEngineUsed,
@@ -224,14 +232,23 @@ class IceRepository(private val db: IceDatabase) {
         return msgId
     }
 
-    suspend fun deleteConversation(id: Long) = db.conversationDao().deleteById(id)
-    suspend fun clearAllConversations() = db.conversationDao().deleteAll()
+    fun deleteConversation(id: Long) {
+        db.deleteConversationById(id)
+        conversationCount.set(db.conversationCount())
+    }
 
-    suspend fun getPref(key: String, default: String = ""): String =
-        db.preferenceDao().getValue(key) ?: default
+    fun clearAllConversations() {
+        db.deleteAllConversations()
+        conversationCount.set(db.conversationCount())
+    }
 
-    suspend fun setPref(key: String, value: String) =
-        db.preferenceDao().setValue(AppPreferenceEntity(key, value))
+    fun getPref(key: String, default: String = ""): String =
+        db.getPreference(key) ?: default
+
+    fun setPref(key: String, value: String) {
+        db.setPreference(key, value)
+        preferences.set(db.getAllPreferences())
+    }
 }
 
 fun maskApiKey(key: String): String {

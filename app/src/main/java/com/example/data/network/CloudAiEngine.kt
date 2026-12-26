@@ -3,25 +3,19 @@ package com.example.data.network
 import com.example.data.local.DiscoveredModelEntity
 import com.example.data.local.ProviderEntity
 import com.example.data.local.ProviderType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
+import com.example.engine.IceCancelToken
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.URL
 import java.net.UnknownHostException
-import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
-import kotlin.coroutines.resume
 
 data class ChatTurn(val role: String, val content: String)
 
@@ -72,26 +66,11 @@ sealed class DiscoveryResult {
     ) : DiscoveryResult()
 }
 
+/**
+ * Pure Android SDK HttpsURLConnection client (API 14+) replacing OkHttp to minimize RAM & APK size.
+ * Enforces strict HTTPS & default system TLS validation (never bypasses TrustManager/HostnameVerifier).
+ */
 class CloudAiEngine {
-
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-
-    // Shared OkHttpClient reuses connection pool, thread pool, and SSL context to save RAM on 500 MB devices.
-    private val baseClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectionPool(okhttp3.ConnectionPool(2, 20, TimeUnit.SECONDS))
-            .retryOnConnectionFailure(false)
-            .build()
-    }
-
-    private fun buildClient(timeoutSeconds: Int): OkHttpClient {
-        val safeTimeout = timeoutSeconds.coerceIn(5, 120).toLong()
-        return baseClient.newBuilder()
-            .connectTimeout(safeTimeout.coerceAtMost(20), TimeUnit.SECONDS)
-            .readTimeout(safeTimeout, TimeUnit.SECONDS)
-            .writeTimeout(safeTimeout.coerceAtMost(30), TimeUnit.SECONDS)
-            .build()
-    }
 
     private fun validateHttpsUrl(rawUrl: String): Result<String> {
         val trimmed = rawUrl.trim().trimEnd('/')
@@ -115,7 +94,7 @@ class CloudAiEngine {
         }
     }
 
-    private fun applyCustomHeaders(builder: Request.Builder, json: String) {
+    private fun applyCustomHeaders(conn: HttpURLConnection, json: String) {
         val trimmed = json.trim()
         if (trimmed.isEmpty() || trimmed == "{}") return
         try {
@@ -128,11 +107,10 @@ class CloudAiEngine {
                 val cleanValue = rawValue.replace("\r", "").replace("\n", "")
                 val lower = cleanKey.lowercase()
                 if (cleanKey.isNotEmpty() && lower != "host" && lower != "content-length") {
-                    builder.header(cleanKey, cleanValue)
+                    conn.setRequestProperty(cleanKey, cleanValue)
                 }
             }
         } catch (_: Exception) {
-            // Invalid JSON headers are ignored cleanly; UI validates before saving.
         }
     }
 
@@ -176,29 +154,30 @@ class CloudAiEngine {
         }
     }
 
-    suspend fun generate(
+    fun generate(
         provider: ProviderEntity,
         messages: List<ChatTurn>,
         systemPrompt: String,
-        maxTokensOverride: Int? = null
-    ): CloudCallResult = withContext(Dispatchers.IO) {
+        maxTokensOverride: Int? = null,
+        cancelToken: IceCancelToken? = null
+    ): CloudCallResult {
         val type = runCatching { ProviderType.valueOf(provider.type) }
             .getOrDefault(ProviderType.OPENAI_COMPATIBLE)
 
         val validUrl = validateHttpsUrl(provider.baseUrl).getOrElse { err ->
             val kind = if (err is SecurityException) CloudErrorKind.INSECURE_URL else CloudErrorKind.INVALID_CONFIG
-            return@withContext CloudCallResult.Failure(kind, err.message ?: "URL invalide")
+            return CloudCallResult.Failure(kind, err.message ?: "URL invalide")
         }
 
         if (provider.modelId.isBlank()) {
-            return@withContext CloudCallResult.Failure(
+            return CloudCallResult.Failure(
                 CloudErrorKind.INVALID_CONFIG,
                 "Aucun Model ID défini pour « ${provider.name} »."
             )
         }
 
         if (type != ProviderType.PERSONAL_GATEWAY && provider.apiKey.isBlank()) {
-            return@withContext CloudCallResult.Failure(
+            return CloudCallResult.Failure(
                 CloudErrorKind.AUTH,
                 "Clé API manquante pour « ${provider.name} »."
             )
@@ -214,34 +193,22 @@ class CloudAiEngine {
                     buildOpenAiPayload(provider.modelId, messages, systemPrompt, maxTokens)
             }
         } catch (e: OutOfMemoryError) {
-            return@withContext CloudCallResult.Failure(
+            return CloudCallResult.Failure(
                 CloudErrorKind.OUT_OF_MEMORY,
                 "Mémoire insuffisante pour préparer la requête (${e.message ?: "OOM"})."
             )
         }
 
-        val reqBuilder = Request.Builder()
-            .url(endpoint)
-            .post(payload.toString().toRequestBody(jsonMediaType))
-            .header("Accept", "application/json")
-
-        when (type) {
-            ProviderType.GEMINI_REST -> {
-                if (provider.apiKey.isNotBlank()) {
-                    reqBuilder.header("x-goog-api-key", provider.apiKey.trim())
-                }
-            }
-            ProviderType.OPENAI_COMPATIBLE, ProviderType.PERSONAL_GATEWAY -> {
-                if (provider.apiKey.isNotBlank()) {
-                    reqBuilder.header("Authorization", "Bearer ${provider.apiKey.trim()}")
-                }
-            }
-        }
-        applyCustomHeaders(reqBuilder, provider.customHeadersJson)
-
         val start = System.currentTimeMillis()
-        try {
-            val (code, body) = executeCancellable(buildClient(provider.timeoutSeconds), reqBuilder.build())
+        return try {
+            val (code, body) = executeHttp(
+                endpoint = endpoint,
+                method = "POST",
+                provider = provider,
+                type = type,
+                jsonPayload = payload.toString(),
+                cancelToken = cancelToken
+            )
             val latency = System.currentTimeMillis() - start
 
             if (code in 200..299) {
@@ -273,47 +240,39 @@ class CloudAiEngine {
                 "Mémoire saturée (OutOfMemory) pendant la réception de la réponse."
             )
         } catch (e: Exception) {
-            classifyException(e)
+            if (cancelToken?.isCancelled == true) {
+                CloudCallResult.Failure(CloudErrorKind.CANCELLED, "Génération interrompue par l'utilisateur.")
+            } else {
+                classifyException(e)
+            }
         }
     }
 
-    suspend fun discoverModels(provider: ProviderEntity): DiscoveryResult = withContext(Dispatchers.IO) {
+    fun discoverModels(provider: ProviderEntity, cancelToken: IceCancelToken? = null): DiscoveryResult {
         val type = runCatching { ProviderType.valueOf(provider.type) }
             .getOrDefault(ProviderType.OPENAI_COMPATIBLE)
 
         val validUrl = validateHttpsUrl(provider.baseUrl).getOrElse { err ->
             val kind = if (err is SecurityException) CloudErrorKind.INSECURE_URL else CloudErrorKind.INVALID_CONFIG
-            return@withContext DiscoveryResult.Failure(kind, err.message ?: "URL invalide")
+            return DiscoveryResult.Failure(kind, err.message ?: "URL invalide")
         }
 
         val endpoint = resolveModelsEndpoint(validUrl, type)
-        val reqBuilder = Request.Builder()
-            .url(endpoint)
-            .get()
-            .header("Accept", "application/json")
-
-        when (type) {
-            ProviderType.GEMINI_REST -> {
-                if (provider.apiKey.isNotBlank()) {
-                    reqBuilder.header("x-goog-api-key", provider.apiKey.trim())
-                }
-            }
-            ProviderType.OPENAI_COMPATIBLE, ProviderType.PERSONAL_GATEWAY -> {
-                if (provider.apiKey.isNotBlank()) {
-                    reqBuilder.header("Authorization", "Bearer ${provider.apiKey.trim()}")
-                }
-            }
-        }
-        applyCustomHeaders(reqBuilder, provider.customHeadersJson)
-
         val start = System.currentTimeMillis()
-        try {
-            val (code, body) = executeCancellable(buildClient(provider.timeoutSeconds), reqBuilder.build())
+        return try {
+            val (code, body) = executeHttp(
+                endpoint = endpoint,
+                method = "GET",
+                provider = provider,
+                type = type,
+                jsonPayload = null,
+                cancelToken = cancelToken
+            )
             val latency = System.currentTimeMillis() - start
 
             if (code !in 200..299) {
                 val err = classifyHttpError(code, body, provider.name)
-                return@withContext DiscoveryResult.Failure(err.kind, err.message, code)
+                return DiscoveryResult.Failure(err.kind, err.message, code)
             }
 
             val models = when (type) {
@@ -333,7 +292,7 @@ class CloudAiEngine {
         }
     }
 
-    suspend fun testModel(provider: ProviderEntity, modelId: String): CloudCallResult {
+    fun testModel(provider: ProviderEntity, modelId: String): CloudCallResult {
         val candidate = provider.copy(modelId = modelId.trim())
         return generate(
             provider = candidate,
@@ -341,6 +300,87 @@ class CloudAiEngine {
             systemPrompt = "Test de connectivité minimal.",
             maxTokensOverride = 16
         )
+    }
+
+    private fun executeHttp(
+        endpoint: String,
+        method: String,
+        provider: ProviderEntity,
+        type: ProviderType,
+        jsonPayload: String?,
+        cancelToken: IceCancelToken?
+    ): Pair<Int, String> {
+        if (cancelToken?.isCancelled == true) {
+            throw IOException("Canceled")
+        }
+        val safeTimeoutMs = provider.timeoutSeconds.coerceIn(5, 120) * 1000
+        val conn = (URL(endpoint).openConnection() as? HttpsURLConnection)
+            ?: throw SecurityException("Connexion HTTPS requise.")
+        cancelToken?.attachConnection(conn)
+        return try {
+            conn.requestMethod = method
+            conn.connectTimeout = minOf(safeTimeoutMs, 20_000)
+            conn.readTimeout = safeTimeoutMs
+            conn.useCaches = false
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("User-Agent", "ICE-AI-Hybrid/1.0")
+
+            when (type) {
+                ProviderType.GEMINI_REST -> {
+                    if (provider.apiKey.isNotBlank()) {
+                        conn.setRequestProperty("x-goog-api-key", provider.apiKey.trim())
+                    }
+                }
+                ProviderType.OPENAI_COMPATIBLE, ProviderType.PERSONAL_GATEWAY -> {
+                    if (provider.apiKey.isNotBlank()) {
+                        conn.setRequestProperty("Authorization", "Bearer ${provider.apiKey.trim()}")
+                    }
+                }
+            }
+            applyCustomHeaders(conn, provider.customHeadersJson)
+
+            if (jsonPayload != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val bytes = jsonPayload.toByteArray(Charsets.UTF_8)
+                conn.setFixedLengthStreamingMode(bytes.size)
+                conn.outputStream.use { os ->
+                    os.write(bytes)
+                    os.flush()
+                }
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = readCappedUtf8(stream, maxBytes = 512 * 1024, cancelToken = cancelToken)
+            Pair(code, body)
+        } finally {
+            cancelToken?.attachConnection(null)
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    private fun readCappedUtf8(
+        stream: InputStream?,
+        maxBytes: Int,
+        cancelToken: IceCancelToken?
+    ): String {
+        if (stream == null) return ""
+        return stream.use { input ->
+            val baos = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (total < maxBytes) {
+                if (cancelToken?.isCancelled == true) throw IOException("Canceled")
+                val toRead = minOf(buf.size, maxBytes - total)
+                val n = input.read(buf, 0, toRead)
+                if (n <= 0) break
+                baos.write(buf, 0, n)
+                total += n
+            }
+            String(baos.toByteArray(), Charsets.UTF_8)
+        }
     }
 
     private fun buildOpenAiPayload(
@@ -535,7 +575,7 @@ class CloudAiEngine {
         return when (e) {
             is SSLException -> CloudCallResult.Failure(
                 CloudErrorKind.TLS_FAILURE,
-                "Échec TLS/SSL : certificat non valide ou protocole incompatible (${e.localizedMessage ?: "TLS"})."
+                "Échec TLS/SSL : certificat ou protocole TLS 1.2+ requis (${e.localizedMessage ?: "TLS"}). Sur Android 4.0.x, passez par votre passerelle HTTPS."
             )
             is SocketTimeoutException -> CloudCallResult.Failure(
                 CloudErrorKind.TEMPORARY_SERVER,
@@ -561,40 +601,4 @@ class CloudAiEngine {
             )
         }
     }
-
-    private suspend fun executeCancellable(client: OkHttpClient, request: Request): Pair<Int, String> =
-        suspendCancellableCoroutine { cont ->
-            val call = client.newCall(request)
-            cont.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) {
-                        cont.resumeWith(Result.failure(e))
-                    }
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    response.use { res ->
-                        val text = try {
-                            val body = res.body
-                            if (body == null) ""
-                            else {
-                                val source = body.source()
-                                val maxBytes = 512L * 1024L
-                                source.request(maxBytes)
-                                val buffer = source.buffer
-                                val toRead = minOf(buffer.size, maxBytes)
-                                buffer.clone().readString(toRead, Charsets.UTF_8)
-                            }
-                        } catch (e: IOException) {
-                            if (cont.isActive) cont.resumeWith(Result.failure(e))
-                            return
-                        }
-                        if (cont.isActive) {
-                            cont.resume(Pair(res.code, text))
-                        }
-                    }
-                }
-            })
-        }
 }

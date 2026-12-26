@@ -1,7 +1,6 @@
 package com.example
 
 import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import com.example.data.network.ChatTurn
 import com.example.engine.AdaptiveMemoryManager
 import com.example.engine.LocalAiEngine
@@ -12,6 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -20,7 +20,7 @@ class LowMemoryAndEngineTest {
 
     @Test
     fun `trimContext enforces 500 MB token and turn caps`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context: Context = RuntimeEnvironment.getApplication()
         val memoryManager = AdaptiveMemoryManager(context)
         val longHistory = (1..12).map { idx ->
             ChatTurn("user", "Message $idx " + "a".repeat(450))
@@ -40,7 +40,7 @@ class LowMemoryAndEngineTest {
 
     @Test
     fun `trimContext shrinks further when available RAM is under 120 MB`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context: Context = RuntimeEnvironment.getApplication()
         val memoryManager = AdaptiveMemoryManager(context)
         val turns = (1..8).map { idx -> ChatTurn("user", "Ligne $idx " + "b".repeat(300)) }
 

@@ -4,9 +4,7 @@ import android.content.Context
 import com.example.data.network.HadithCollectionSpec
 import com.example.data.network.LibraryNetworkClient
 import com.example.data.network.SUPPORTED_HADITH_COLLECTIONS
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.withContext
+import com.example.engine.IceState
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -58,20 +56,28 @@ val FREE_LIBRARY_PORTALS = listOf(
 
 class IslamicLibraryRepository(
     private val context: Context,
-    private val dao: LibraryDao,
+    private val db: IceDbHelper,
     private val network: LibraryNetworkClient
 ) {
-    val surahs: Flow<List<CachedSurahEntity>> = dao.observeSurahs()
-    val books: Flow<List<LibraryBookEntity>> = dao.observeBooks()
-    val downloadedBooks: Flow<List<LibraryBookEntity>> = dao.observeDownloadedBooks()
-    val audioItems: Flow<List<AudioItemEntity>> = dao.observeAudioItems()
+    val surahs = IceState<List<CachedSurahEntity>>(emptyList())
+    val books = IceState<List<LibraryBookEntity>>(emptyList())
+    val downloadedBooks = IceState<List<LibraryBookEntity>>(emptyList())
+    val audioItems = IceState<List<AudioItemEntity>>(emptyList())
 
-    fun observeAyahs(surahNumber: Int): Flow<List<CachedAyahEntity>> = dao.observeAyahs(surahNumber)
-    fun observeHadiths(collectionId: String): Flow<List<CachedHadithEntity>> = dao.observeHadiths(collectionId)
+    fun refreshObservers() {
+        surahs.set(db.getAllSurahs())
+        books.set(db.getAllBooks())
+        downloadedBooks.set(db.getDownloadedBooks())
+        audioItems.set(db.getAllAudioItems())
+    }
 
-    suspend fun ensureSeededOfflineBasics() {
-        if (dao.surahCount() == 0) {
-            dao.upsertSurahs(
+    fun getAyahs(surahNumber: Int): List<CachedAyahEntity> = db.getAyahsForSurah(surahNumber)
+    fun getHadiths(collectionId: String): List<CachedHadithEntity> = db.getHadiths(collectionId)
+    fun getDownloadedSurahNumbers(): List<Int> = db.getDownloadedSurahNumbers()
+
+    fun ensureSeededOfflineBasics() {
+        if (db.surahCount() == 0) {
+            db.upsertSurahs(
                 listOf(
                     CachedSurahEntity(1, "سُورَةُ ٱلْفَاتِحَةِ", "Al-Faatiha", "L'Ouverture", "Meccan", 7, isDownloaded = true),
                     CachedSurahEntity(112, "سُورَةُ الإِخْلَاصِ", "Al-Ikhlaas", "Le Monothéisme pur", "Meccan", 4, isDownloaded = true),
@@ -79,7 +85,7 @@ class IslamicLibraryRepository(
                     CachedSurahEntity(114, "سُورَةُ النَّاسِ", "An-Naas", "Les Hommes", "Meccan", 6, isDownloaded = true)
                 )
             )
-            dao.upsertAyahs(
+            db.upsertAyahs(
                 listOf(
                     CachedAyahEntity(1, 1, 1, "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ", "Au nom d'Allah, le Tout Miséricordieux, le Très Miséricordieux.", "In the name of Allah, the Entirely Merciful, the Especially Merciful.", "https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3"),
                     CachedAyahEntity(1, 2, 2, "ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ", "Louange à Allah, Seigneur de l'univers.", "All praise is due to Allah, Lord of the worlds.", "https://cdn.islamic.network/quran/audio/128/ar.alafasy/2.mp3"),
@@ -107,8 +113,8 @@ class IslamicLibraryRepository(
             )
         }
 
-        if (dao.hadithCount() == 0) {
-            dao.upsertHadiths(
+        if (db.hadithCount() == 0) {
+            db.upsertHadiths(
                 listOf(
                     CachedHadithEntity(
                         collectionId = "nawawi",
@@ -140,43 +146,46 @@ class IslamicLibraryRepository(
                 )
             )
         }
+        refreshObservers()
     }
 
-    suspend fun syncSurahList(): Result<Int> {
+    fun syncSurahList(): Result<Int> {
         val res = network.fetchSurahIndex()
         return res.map { list ->
-            val downloaded = dao.getDownloadedSurahNumbers().toSet()
+            val downloaded = db.getDownloadedSurahNumbers().toSet()
             val merged = list.map { surah ->
                 surah.copy(isDownloaded = surah.number in downloaded)
             }
-            dao.upsertSurahs(merged)
+            db.upsertSurahs(merged)
+            surahs.set(db.getAllSurahs())
             merged.size
         }
     }
 
-    suspend fun downloadSurahOffline(surah: CachedSurahEntity): Result<Int> {
+    fun downloadSurahOffline(surah: CachedSurahEntity): Result<Int> {
         val res = network.fetchSurahVerses(surah.number)
         return res.map { ayahs ->
-            dao.upsertAyahs(ayahs)
-            dao.upsertSurah(surah.copy(isDownloaded = true, updatedAt = System.currentTimeMillis()))
+            db.upsertAyahs(ayahs)
+            db.upsertSurah(surah.copy(isDownloaded = true, updatedAt = System.currentTimeMillis()))
+            surahs.set(db.getAllSurahs())
             ayahs.size
         }
     }
 
-    suspend fun downloadHadithSection(collectionId: String, sectionNumber: Int): Result<Int> {
+    fun downloadHadithSection(collectionId: String, sectionNumber: Int): Result<Int> {
         val spec: HadithCollectionSpec = SUPPORTED_HADITH_COLLECTIONS.firstOrNull { it.id == collectionId }
             ?: return Result.failure(IllegalArgumentException("Collection inconnue"))
         val res = network.fetchHadiths(spec, sectionNumber)
         return res.map { list ->
-            dao.upsertHadiths(list)
+            db.upsertHadiths(list)
             list.size
         }
     }
 
-    suspend fun searchHadithsOffline(query: String): List<CachedHadithEntity> =
-        dao.searchHadiths(query)
+    fun searchHadithsOffline(query: String): List<CachedHadithEntity> =
+        db.searchHadiths(query)
 
-    suspend fun searchAndStoreBooks(query: String, includeGutendex: Boolean): Result<List<LibraryBookEntity>> {
+    fun searchAndStoreBooks(query: String, includeGutendex: Boolean): Result<List<LibraryBookEntity>> {
         val archRes = network.searchArchiveBooks(query)
         val gutenRes = if (includeGutendex) network.searchGutendexBooks(query) else Result.success(emptyList())
         val all = mutableListOf<LibraryBookEntity>()
@@ -188,13 +197,12 @@ class IslamicLibraryRepository(
                 archRes.exceptionOrNull() ?: gutenRes.exceptionOrNull() ?: IllegalStateException("Aucun résultat trouvé")
             )
         }
-        all.forEach { book ->
-            dao.upsertBook(book)
-        }
+        all.forEach { book -> db.upsertBook(book) }
+        books.set(db.getAllBooks())
         return Result.success(all)
     }
 
-    suspend fun addCustomBookUrl(title: String, url: String, source: String = "CUSTOM"): LibraryBookEntity {
+    fun addCustomBookUrl(title: String, url: String, source: String = "CUSTOM"): LibraryBookEntity {
         val cleanUrl = url.trim()
         val fmt = when {
             cleanUrl.endsWith(".pdf", true) -> "PDF"
@@ -211,11 +219,12 @@ class IslamicLibraryRepository(
             remoteUrl = cleanUrl,
             summary = "Importé depuis $cleanUrl"
         )
-        dao.upsertBook(book)
+        db.upsertBook(book)
+        books.set(db.getAllBooks())
         return book
     }
 
-    suspend fun downloadBookOffline(book: LibraryBookEntity, onProgress: (Int) -> Unit): Result<LibraryBookEntity> {
+    fun downloadBookOffline(book: LibraryBookEntity, onProgress: (Int) -> Unit): Result<LibraryBookEntity> {
         val ext = when (book.format.uppercase()) {
             "PDF" -> "pdf"
             "HTML" -> "html"
@@ -223,7 +232,7 @@ class IslamicLibraryRepository(
         }
         val safeName = book.id.replace(Regex("[^a-zA-Z0-9_-]"), "_") + ".$ext"
         val target = File(context.filesDir, "books/$safeName")
-        val dl = network.downloadFileToDisk(book.remoteUrl, target, onProgress)
+        val dl = network.downloadFileToDisk(book.remoteUrl, target, onProgress = onProgress)
         return dl.map { size ->
             val updated = book.copy(
                 localFilePath = target.absolutePath,
@@ -231,113 +240,163 @@ class IslamicLibraryRepository(
                 sizeBytes = size,
                 updatedAt = System.currentTimeMillis()
             )
-            dao.upsertBook(updated)
+            db.upsertBook(updated)
+            books.set(db.getAllBooks())
+            downloadedBooks.set(db.getDownloadedBooks())
             updated
         }
     }
 
-    suspend fun deleteBookOffline(book: LibraryBookEntity) = withContext(Dispatchers.IO) {
+    fun deleteBookOffline(book: LibraryBookEntity) {
         if (book.localFilePath.isNotBlank()) {
             runCatching { File(book.localFilePath).delete() }
         }
-        dao.deleteBook(book.id)
+        db.deleteBook(book.id)
+        books.set(db.getAllBooks())
+        downloadedBooks.set(db.getDownloadedBooks())
     }
 
     /**
      * Reads a fixed 4 KB page from a downloaded book file so even huge books consume
      * virtually zero RAM on a 500 MB tablet.
      */
-    suspend fun readBookPage(filePath: String, pageIndex: Int, pageSizeBytes: Int = 4096): Pair<String, Int> =
-        withContext(Dispatchers.IO) {
-            val file = File(filePath)
-            if (!file.exists()) return@withContext ("Fichier introuvable sur l'appareil." to 1)
-            if (file.extension.equals("pdf", true)) {
-                return@withContext (
-                    "Document PDF enregistré hors ligne (${file.length() / 1024} Ko).\n\n" +
-                        "Emplacement : ${file.absolutePath}\n\n" +
-                        "Note : le lecteur léger intégré (4 Ko/page) affiche directement les livres au format TXT et HTML afin de préserver les 500 Mo de RAM. Recherchez la version TXT sur Archive.org ou Gutendex pour une lecture paginée intégrée." to 1
-                    )
-            }
-            val totalLen = file.length()
-            val totalPages = ((totalLen + pageSizeBytes - 1) / pageSizeBytes).toInt().coerceAtLeast(1)
-            val safePage = pageIndex.coerceIn(0, totalPages - 1)
-            val offset = safePage.toLong() * pageSizeBytes
-            val maxRead = (pageSizeBytes + 4).coerceAtMost((totalLen - offset).toInt().coerceAtLeast(0))
-            val buf = ByteArray(maxRead)
-            var bytesRead = 0
-            RandomAccessFile(file, "r").use { raf ->
-                raf.seek(offset)
-                bytesRead = raf.read(buf).coerceAtLeast(0)
-            }
-            // Align start and end to valid UTF-8 character boundaries (crucial for Arabic & accented French!)
-            var startIdx = 0
-            if (offset > 0) {
-                while (startIdx < bytesRead && (buf[startIdx].toInt() and 0xC0) == 0x80) {
-                    startIdx++
-                }
-            }
-            var endIdx = minOf(bytesRead, pageSizeBytes)
-            if (offset + endIdx < totalLen && endIdx < bytesRead) {
-                // If endIdx splits a multi-byte UTF-8 sequence, include trailing continuation bytes (up to 3 bytes)
-                while (endIdx < bytesRead && (buf[endIdx].toInt() and 0xC0) == 0x80) {
-                    endIdx++
-                }
-            }
-            val safeLen = (endIdx - startIdx).coerceAtLeast(0)
-            var text = String(buf, startIdx, safeLen, Charsets.UTF_8)
-            if (file.extension.equals("html", true) || file.extension.equals("htm", true)) {
-                text = text.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s{2,}"), " ")
-            }
-            text to totalPages
+    fun readBookPage(filePath: String, pageIndex: Int, pageSizeBytes: Int = 4096): Pair<String, Int> {
+        val file = File(filePath)
+        if (!file.exists()) return ("Fichier introuvable sur l'appareil." to 1)
+        if (file.extension.equals("pdf", true)) {
+            return (
+                "Document PDF enregistré hors ligne (${file.length() / 1024} Ko).\n\n" +
+                    "Emplacement : ${file.absolutePath}\n\n" +
+                    "Note : le lecteur léger intégré (4 Ko/page) affiche directement les livres au format TXT et HTML afin de préserver les 500 Mo de RAM. Recherchez la version TXT sur Archive.org ou Gutendex pour une lecture paginée intégrée." to 1
+                )
         }
+        val totalLen = file.length()
+        val totalPages = ((totalLen + pageSizeBytes - 1) / pageSizeBytes).toInt().coerceAtLeast(1)
+        val safePage = pageIndex.coerceIn(0, totalPages - 1)
+        val offset = safePage.toLong() * pageSizeBytes
+        val maxRead = (pageSizeBytes + 4).coerceAtMost((totalLen - offset).toInt().coerceAtLeast(0))
+        val buf = ByteArray(maxRead)
+        var bytesRead = 0
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(offset)
+            bytesRead = raf.read(buf).coerceAtLeast(0)
+        }
+        var startIdx = 0
+        if (offset > 0) {
+            while (startIdx < bytesRead && (buf[startIdx].toInt() and 0xC0) == 0x80) {
+                startIdx++
+            }
+        }
+        var endIdx = minOf(bytesRead, pageSizeBytes)
+        if (offset + endIdx < totalLen && endIdx < bytesRead) {
+            while (endIdx < bytesRead && (buf[endIdx].toInt() and 0xC0) == 0x80) {
+                endIdx++
+            }
+        }
+        val safeLen = (endIdx - startIdx).coerceAtLeast(0)
+        var text = String(buf, startIdx, safeLen, Charsets.UTF_8)
+        if (file.extension.equals("html", true) || file.extension.equals("htm", true)) {
+            text = text.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s{2,}"), " ")
+        }
+        return text to totalPages
+    }
 
-    // Audio catalog & offline downloads
-    suspend fun refreshRadios(): Result<Int> {
+    fun refreshRadios(): Result<Int> {
         return network.fetchIslamicRadios().map { list ->
-            dao.upsertAudioItems(list)
+            db.upsertAudioItems(list)
+            audioItems.set(db.getAllAudioItems())
             list.size
         }
     }
 
-    suspend fun refreshQuranAudio(): Result<Int> {
+    fun refreshQuranAudio(): Result<Int> {
         return network.fetchQuranReciters().map { list ->
-            dao.upsertAudioItems(list)
+            db.upsertAudioItems(list)
+            audioItems.set(db.getAllAudioItems())
             list.size
         }
     }
 
-    suspend fun refreshPodcastRss(feedUrl: String, label: String): Result<Int> {
+    fun refreshPodcastRss(feedUrl: String, label: String): Result<Int> {
         return network.fetchPodcastRss(feedUrl, label).map { list ->
-            dao.upsertAudioItems(list)
+            db.upsertAudioItems(list)
+            audioItems.set(db.getAllAudioItems())
             list.size
         }
     }
 
-    suspend fun searchArchiveStories(query: String): Result<Int> {
+    fun searchArchiveStories(query: String): Result<Int> {
         return network.searchArchiveStoriesAudio(query).map { list ->
-            dao.upsertAudioItems(list)
+            db.upsertAudioItems(list)
+            audioItems.set(db.getAllAudioItems())
             list.size
         }
     }
 
-    suspend fun addCustomAudio(title: String, url: String, category: String): AudioItemEntity {
+    fun searchPodcastCatalog(query: String) = network.searchPodcasts(query)
+
+    fun refreshLiveTvVideos(): Result<Int> {
+        return network.fetchLiveTvVideos().map { list ->
+            db.upsertAudioItems(list)
+            audioItems.set(db.getAllAudioItems())
+            list.size
+        }
+    }
+
+    fun searchArchiveVideos(query: String): Result<Int> {
+        return network.searchArchiveVideos(query).map { list ->
+            db.upsertAudioItems(list)
+            audioItems.set(db.getAllAudioItems())
+            list.size
+        }
+    }
+
+    fun addCustomAudio(title: String, url: String, category: String): AudioItemEntity {
+        val cleanUrl = url.trim()
+        val isLive = category == "RADIO" || category == "VIDEO_LIVE" || cleanUrl.contains(".m3u8", ignoreCase = true)
+        val effectiveCategory = when {
+            category == "VIDEO" && isLive -> "VIDEO_LIVE"
+            else -> category
+        }
         val item = AudioItemEntity(
-            id = "aud_${url.trim().hashCode()}",
-            title = title.trim().ifBlank { "Audio personnalisé" }.take(100),
-            category = category,
-            subtitle = "Flux / Fichier HTTPS",
+            id = "media_${cleanUrl.hashCode()}",
+            title = title.trim().ifBlank {
+                when (effectiveCategory) {
+                    "RADIO" -> "Radio personnalisée"
+                    "VIDEO", "VIDEO_LIVE" -> "Vidéo personnalisée"
+                    else -> "Audio personnalisé"
+                }
+            }.take(100),
+            category = effectiveCategory,
+            subtitle = when (effectiveCategory) {
+                "VIDEO_LIVE" -> "Flux vidéo direct HTTPS"
+                "VIDEO" -> "Vidéo HTTPS"
+                "RADIO" -> "Radio en direct HTTPS"
+                else -> "Flux / Fichier HTTPS"
+            },
             sourceName = "Personnel",
-            streamUrl = url.trim(),
-            durationLabel = if (category == "RADIO") "DIRECT" else "MP3"
+            streamUrl = cleanUrl,
+            durationLabel = when {
+                isLive -> "DIRECT"
+                effectiveCategory == "VIDEO" -> "MP4"
+                else -> "MP3"
+            }
         )
-        dao.upsertAudioItem(item)
+        db.upsertAudioItem(item)
+        audioItems.set(db.getAllAudioItems())
         return item
     }
 
-    suspend fun downloadAudioOffline(item: AudioItemEntity, onProgress: (Int) -> Unit): Result<AudioItemEntity> {
-        val safeName = item.id.replace(Regex("[^a-zA-Z0-9_-]"), "_") + ".mp3"
-        val target = File(context.filesDir, "audio/$safeName")
-        val dl = network.downloadFileToDisk(item.streamUrl, target, onProgress)
+    fun downloadAudioOffline(item: AudioItemEntity, onProgress: (Int) -> Unit): Result<AudioItemEntity> {
+        if (item.category == "RADIO" || item.category == "VIDEO_LIVE" || item.streamUrl.contains(".m3u8", true)) {
+            return Result.failure(IllegalArgumentException("Les flux en direct ne peuvent pas être téléchargés hors ligne."))
+        }
+        val isVideo = item.category == "VIDEO"
+        val ext = if (isVideo) "mp4" else "mp3"
+        val folder = if (isVideo) "videos" else "audio"
+        val safeName = item.id.replace(Regex("[^a-zA-Z0-9_-]"), "_") + ".$ext"
+        val target = File(context.filesDir, "$folder/$safeName")
+        val dl = network.downloadFileToDisk(item.streamUrl, target, onProgress = onProgress)
         return dl.map { size ->
             val updated = item.copy(
                 localFilePath = target.absolutePath,
@@ -345,15 +404,17 @@ class IslamicLibraryRepository(
                 sizeBytes = size,
                 updatedAt = System.currentTimeMillis()
             )
-            dao.upsertAudioItem(updated)
+            db.upsertAudioItem(updated)
+            audioItems.set(db.getAllAudioItems())
             updated
         }
     }
 
-    suspend fun deleteAudioOffline(item: AudioItemEntity) = withContext(Dispatchers.IO) {
+    fun deleteAudioOffline(item: AudioItemEntity) {
         if (item.localFilePath.isNotBlank()) {
             runCatching { File(item.localFilePath).delete() }
         }
-        dao.upsertAudioItem(item.copy(localFilePath = "", isDownloaded = false, sizeBytes = 0L))
+        db.upsertAudioItem(item.copy(localFilePath = "", isDownloaded = false, sizeBytes = 0L))
+        audioItems.set(db.getAllAudioItems())
     }
 }

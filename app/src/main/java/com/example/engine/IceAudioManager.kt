@@ -7,16 +7,6 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import com.example.data.local.AudioItemEntity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import java.io.File
 
 data class AudioPlaybackState(
@@ -30,17 +20,49 @@ data class AudioPlaybackState(
     val errorMessage: String? = null
 )
 
-class IceAudioManager(private val context: Context) {
+class IceAudioManager(context: Context) {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
-    private var tickerJob: Job? = null
-    private var sleepJob: Job? = null
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var focusRequest: AudioFocusRequest? = null
 
-    private val _state = MutableStateFlow(AudioPlaybackState())
-    val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+    val state = IceState(AudioPlaybackState())
+
+    private var tickerActive = false
+    private val tickerRunnable = object : Runnable {
+        override fun run() {
+            if (!tickerActive) return
+            val mp = mediaPlayer ?: return
+            val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+            if (playing) {
+                val pos = runCatching { mp.currentPosition.coerceAtLeast(0) }.getOrDefault(0)
+                val dur = runCatching { mp.duration }.getOrDefault(0)
+                state.update {
+                    it.copy(
+                        positionMs = pos,
+                        durationMs = if (dur > 0) dur else it.durationMs
+                    )
+                }
+            }
+            IceExecutor.postDelayed(1000L, this)
+        }
+    }
+
+    private var sleepActive = false
+    private val sleepRunnable = object : Runnable {
+        override fun run() {
+            if (!sleepActive) return
+            val rem = state.value.sleepRemainingSeconds - 1
+            if (rem <= 0) {
+                sleepActive = false
+                pauseIfPlaying()
+                state.update { it.copy(sleepRemainingSeconds = 0) }
+            } else {
+                state.update { it.copy(sleepRemainingSeconds = rem) }
+                IceExecutor.postDelayed(1000L, this)
+            }
+        }
+    }
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
@@ -96,7 +118,7 @@ class IceAudioManager(private val context: Context) {
         val useLocal = targetPath != null
 
         if (!useLocal && !item.streamUrl.startsWith("https://")) {
-            _state.update {
+            state.update {
                 it.copy(
                     currentItem = item,
                     isPlaying = false,
@@ -110,36 +132,43 @@ class IceAudioManager(private val context: Context) {
         releasePlayer()
         requestFocus()
 
-        val preservedSleep = _state.value.sleepRemainingSeconds
-        _state.value = AudioPlaybackState(
-            currentItem = item,
-            isPlaying = false,
-            isPreparing = true,
-            isOfflineFile = useLocal,
-            sleepRemainingSeconds = preservedSleep,
-            errorMessage = null
+        val preservedSleep = state.value.sleepRemainingSeconds
+        state.set(
+            AudioPlaybackState(
+                currentItem = item,
+                isPlaying = false,
+                isPreparing = true,
+                isOfflineFile = useLocal,
+                sleepRemainingSeconds = preservedSleep,
+                errorMessage = null
+            )
         )
 
         try {
             val mp = MediaPlayer()
             mediaPlayer = mp
             mp.apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(
-                            if (item.category == "PODCAST" || item.category == "HISTOIRE")
-                                AudioAttributes.CONTENT_TYPE_SPEECH
-                            else AudioAttributes.CONTENT_TYPE_MUSIC
-                        )
-                        .build()
-                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(
+                                if (item.category == "PODCAST" || item.category == "HISTOIRE")
+                                    AudioAttributes.CONTENT_TYPE_SPEECH
+                                else AudioAttributes.CONTENT_TYPE_MUSIC
+                            )
+                            .build()
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    setAudioStreamType(AudioManager.STREAM_MUSIC)
+                }
                 setDataSource(targetPath ?: item.streamUrl)
                 setOnPreparedListener { player ->
                     if (mediaPlayer !== player) return@setOnPreparedListener
                     runCatching {
                         player.start()
-                        _state.update {
+                        state.update {
                             it.copy(
                                 isPlaying = true,
                                 isPreparing = false,
@@ -149,7 +178,7 @@ class IceAudioManager(private val context: Context) {
                         }
                         startTicker()
                     }.onFailure { err ->
-                        _state.update {
+                        state.update {
                             it.copy(
                                 isPlaying = false,
                                 isPreparing = false,
@@ -160,18 +189,18 @@ class IceAudioManager(private val context: Context) {
                 }
                 setOnCompletionListener { player ->
                     if (mediaPlayer !== player) return@setOnCompletionListener
-                    _state.update { it.copy(isPlaying = false, positionMs = 0) }
-                    tickerJob?.cancel()
+                    state.update { it.copy(isPlaying = false, positionMs = 0) }
+                    stopTicker()
                 }
                 setOnErrorListener { player, what, extra ->
                     if (mediaPlayer !== player) return@setOnErrorListener true
-                    tickerJob?.cancel()
+                    stopTicker()
                     val friendly = when (what) {
                         MediaPlayer.MEDIA_ERROR_SERVER_DIED -> "Service audio interrompu. Réessayez."
                         else -> if (useLocal) "Fichier local illisible (code $what/$extra)."
                         else "Flux indisponible ou bloqué (code $what/$extra)."
                     }
-                    _state.update {
+                    state.update {
                         it.copy(
                             isPlaying = false,
                             isPreparing = false,
@@ -183,7 +212,7 @@ class IceAudioManager(private val context: Context) {
                 prepareAsync()
             }
         } catch (e: Exception) {
-            _state.update {
+            state.update {
                 it.copy(
                     isPlaying = false,
                     isPreparing = false,
@@ -194,7 +223,7 @@ class IceAudioManager(private val context: Context) {
     }
 
     fun retryCurrent() {
-        val current = _state.value.currentItem ?: return
+        val current = state.value.currentItem ?: return
         playItem(current)
     }
 
@@ -203,30 +232,30 @@ class IceAudioManager(private val context: Context) {
         runCatching {
             if (mp.isPlaying) {
                 mp.pause()
-                _state.update { it.copy(isPlaying = false) }
+                state.update { it.copy(isPlaying = false) }
             }
         }
     }
 
     fun togglePlayPause() {
-        val current = _state.value.currentItem
+        val current = state.value.currentItem
         val mp = mediaPlayer
         if (mp == null) {
             if (current != null) playItem(current)
             return
         }
-        if (_state.value.errorMessage != null && current != null) {
+        if (state.value.errorMessage != null && current != null) {
             playItem(current)
             return
         }
         runCatching {
             if (mp.isPlaying) {
                 mp.pause()
-                _state.update { it.copy(isPlaying = false) }
+                state.update { it.copy(isPlaying = false) }
             } else {
                 requestFocus()
                 mp.start()
-                _state.update { it.copy(isPlaying = true) }
+                state.update { it.copy(isPlaying = true) }
                 startTicker()
             }
         }
@@ -238,68 +267,49 @@ class IceAudioManager(private val context: Context) {
             if (mp.duration > 0) {
                 val target = positionMs.coerceIn(0, mp.duration)
                 mp.seekTo(target)
-                _state.update { it.copy(positionMs = target) }
+                state.update { it.copy(positionMs = target) }
             }
         }
     }
 
     fun skipBy(deltaMs: Int) {
-        val st = _state.value
+        val st = state.value
         if (st.durationMs <= 0) return
         seekTo((st.positionMs + deltaMs).coerceIn(0, st.durationMs))
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
-        sleepJob?.cancel()
+        sleepActive = false
+        IceExecutor.removeCallbacks(sleepRunnable)
         if (minutes <= 0) {
-            _state.update { it.copy(sleepRemainingSeconds = 0) }
+            state.update { it.copy(sleepRemainingSeconds = 0) }
             return
         }
-        val totalSeconds = minutes * 60
-        _state.update { it.copy(sleepRemainingSeconds = totalSeconds) }
-        sleepJob = scope.launch {
-            var remaining = totalSeconds
-            while (remaining > 0) {
-                delay(1000)
-                remaining -= 1
-                _state.update { it.copy(sleepRemainingSeconds = remaining) }
-            }
-            pauseIfPlaying()
-            _state.update { it.copy(sleepRemainingSeconds = 0) }
-        }
+        state.update { it.copy(sleepRemainingSeconds = minutes * 60) }
+        sleepActive = true
+        IceExecutor.postDelayed(1000L, sleepRunnable)
     }
 
     fun stop() {
-        sleepJob?.cancel()
-        sleepJob = null
+        sleepActive = false
+        IceExecutor.removeCallbacks(sleepRunnable)
         releasePlayer()
-        _state.value = AudioPlaybackState()
+        state.set(AudioPlaybackState())
     }
 
     private fun startTicker() {
-        tickerJob?.cancel()
-        tickerJob = scope.launch {
-            while (true) {
-                val mp = mediaPlayer ?: break
-                val playing = runCatching { mp.isPlaying }.getOrDefault(false)
-                if (playing) {
-                    val pos = runCatching { mp.currentPosition.coerceAtLeast(0) }.getOrDefault(0)
-                    val dur = runCatching { mp.duration }.getOrDefault(0)
-                    _state.update {
-                        it.copy(
-                            positionMs = pos,
-                            durationMs = if (dur > 0) dur else it.durationMs
-                        )
-                    }
-                }
-                delay(1000)
-            }
-        }
+        stopTicker()
+        tickerActive = true
+        IceExecutor.postDelayed(1000L, tickerRunnable)
+    }
+
+    private fun stopTicker() {
+        tickerActive = false
+        IceExecutor.removeCallbacks(tickerRunnable)
     }
 
     fun releasePlayer() {
-        tickerJob?.cancel()
-        tickerJob = null
+        stopTicker()
         val old = mediaPlayer
         mediaPlayer = null
         runCatching { old?.stop() }

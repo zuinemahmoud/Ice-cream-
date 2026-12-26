@@ -1,12 +1,7 @@
 package com.example.data.local
 
-import androidx.room.Entity
-import androidx.room.Index
-import androidx.room.PrimaryKey
-
-@Entity(tableName = "cached_surahs")
 data class CachedSurahEntity(
-    @PrimaryKey val number: Int,
+    val number: Int,
     val arabicName: String,
     val transliteration: String,
     val frenchName: String,
@@ -16,11 +11,6 @@ data class CachedSurahEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(
-    tableName = "cached_ayahs",
-    primaryKeys = ["surahNumber", "numberInSurah"],
-    indices = [Index("surahNumber")]
-)
 data class CachedAyahEntity(
     val surahNumber: Int,
     val numberInSurah: Int,
@@ -31,11 +21,6 @@ data class CachedAyahEntity(
     val audioUrl: String
 )
 
-@Entity(
-    tableName = "cached_hadiths",
-    primaryKeys = ["collectionId", "hadithNumber"],
-    indices = [Index("collectionId")]
-)
 data class CachedHadithEntity(
     val collectionId: String,
     val collectionTitle: String,
@@ -47,14 +32,13 @@ data class CachedHadithEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "library_books")
 data class LibraryBookEntity(
-    @PrimaryKey val id: String,
+    val id: String,
     val title: String,
     val author: String,
-    val sourceLibrary: String, // SHAMELA, ARCHIVE, GUTENDEX, CUSTOM
+    val sourceLibrary: String,
     val language: String,
-    val format: String, // TXT, HTML, PDF, WEB
+    val format: String,
     val remoteUrl: String,
     val localFilePath: String = "",
     val summary: String = "",
@@ -63,11 +47,10 @@ data class LibraryBookEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "audio_items")
 data class AudioItemEntity(
-    @PrimaryKey val id: String,
+    val id: String,
     val title: String,
-    val category: String, // RADIO, PODCAST, HISTOIRE, CORAN_AUDIO
+    val category: String,
     val subtitle: String,
     val sourceName: String,
     val streamUrl: String,
